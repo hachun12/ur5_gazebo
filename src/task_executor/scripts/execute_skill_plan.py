@@ -3,7 +3,9 @@
 import argparse
 import json
 import math
+import os
 import sys
+import time
 from pathlib import Path
 
 import rclpy
@@ -71,6 +73,8 @@ GRIPPER_JOINTS = [
 ]
 
 GRIPPER_SIGNS = [1.0, 1.0, 1.0, 1.0, -1.0, -1.0]
+MIN_TCP_Z = 0.04
+DEFAULT_TASK_STATE_FILE = "/tmp/ur5_task_state.json"
 
 
 class PlanValidationError(RuntimeError):
@@ -78,9 +82,13 @@ class PlanValidationError(RuntimeError):
 
 
 class SkillPlanExecutor(Node):
-    def __init__(self):
+    def __init__(self, task_state_file=None):
         super().__init__("skill_plan_executor")
         self.registry = self.load_skill_registry()
+        self.task_state_path = Path(
+            task_state_file or os.environ.get("UR5_TASK_STATE_FILE", DEFAULT_TASK_STATE_FILE)
+        )
+        self.task_state = self.load_task_state()
         self.arm_client = ActionClient(
             self,
             FollowJointTrajectory,
@@ -143,6 +151,7 @@ class SkillPlanExecutor(Node):
                     raise PlanValidationError(f"{skill_id} missing required arg: {name}")
                 if name in args:
                     self.validate_arg(skill_id, name, parameter, args[name])
+            self.validate_skill_specific_args(skill_id, args)
 
         return True
 
@@ -159,9 +168,55 @@ class SkillPlanExecutor(Node):
         if allowed and value not in allowed:
             raise PlanValidationError(f"{skill_id}.{name} must be one of {allowed}")
 
+    def validate_skill_specific_args(self, skill_id, args):
+        if skill_id == "move":
+            target_type = args.get("target_type")
+            if target_type == "object":
+                self.require_validation_arg(skill_id, args, "object")
+            elif target_type == "region":
+                self.require_validation_arg(skill_id, args, "region")
+                if "tcp_z" in args:
+                    self.require_min_tcp_z(skill_id, args["tcp_z"], "tcp_z")
+            elif target_type == "pose":
+                self.require_validation_pose(skill_id, args, "pose")
+                self.require_min_tcp_z(skill_id, args["pose"]["z"], "pose.z")
+            elif target_type == "ready":
+                return
+        elif skill_id == "move_cartesian_path":
+            target_type = args.get("target_type")
+            if target_type == "object":
+                self.require_validation_arg(skill_id, args, "object")
+            elif target_type == "pose":
+                self.require_validation_pose(skill_id, args, "pose")
+                self.require_min_tcp_z(skill_id, args["pose"]["z"], "pose.z")
+            elif target_type == "relative":
+                self.require_validation_pose(skill_id, args, "delta")
+
+    def require_validation_arg(self, skill_id, args, name):
+        if args.get(name) in (None, ""):
+            raise PlanValidationError(f"{skill_id} target_type={args.get('target_type')} missing required arg: {name}")
+
+    def require_validation_pose(self, skill_id, args, name):
+        value = args.get(name)
+        if not isinstance(value, dict):
+            raise PlanValidationError(f"{skill_id}.{name} must be an object")
+        for axis in ("x", "y", "z"):
+            if axis not in value:
+                raise PlanValidationError(f"{skill_id}.{name} missing required field: {axis}")
+            if not isinstance(value[axis], (int, float)):
+                raise PlanValidationError(f"{skill_id}.{name}.{axis} must be a number")
+
+    def require_min_tcp_z(self, skill_id, value, field):
+        if not isinstance(value, (int, float)):
+            raise PlanValidationError(f"{skill_id}.{field} must be a number")
+        if value < MIN_TCP_Z:
+            raise PlanValidationError(f"{skill_id}.{field} must be >= {MIN_TCP_Z:.2f} m")
+
     def execute_plan(self, plan):
         self.validate_plan(plan)
         self.get_logger().info(f"validated {len(plan['plan'])} skill step(s)")
+        self.task_state["last_plan_status"] = "running"
+        self.save_task_state()
 
         for step in plan["plan"]:
             skill_id = step["skill"]
@@ -171,8 +226,75 @@ class SkillPlanExecutor(Node):
             if handler is None:
                 raise RuntimeError(f"{skill_id} is registered but not implemented in this executor")
             handler(args)
+            self.remember_step(step)
 
+        self.task_state["last_plan_status"] = "succeeded"
+        self.task_state["last_error"] = ""
+        self.save_task_state()
         self.get_logger().info("skill plan succeeded")
+
+    def default_task_state(self):
+        return {
+            "schema_version": 1,
+            "source": str(self.task_state_path),
+            "gripper_state": "unknown",
+            "attached_object": None,
+            "last_step": None,
+            "last_plan_status": "unknown",
+            "last_error": "",
+        }
+
+    def load_task_state(self):
+        default_state = self.default_task_state()
+        if not self.task_state_path.exists():
+            return default_state
+        try:
+            with self.task_state_path.open("r", encoding="utf-8") as stream:
+                state = json.load(stream)
+        except (OSError, json.JSONDecodeError) as exc:
+            return {**default_state, "last_error": f"failed to load task state: {exc}"}
+        if not isinstance(state, dict):
+            return {**default_state, "last_error": "task state file must contain a JSON object"}
+        return {**default_state, **state, "source": str(self.task_state_path)}
+
+    def save_task_state(self):
+        self.task_state["updated_at_unix"] = round(time.time(), 3)
+        self.task_state["source"] = str(self.task_state_path)
+        self.task_state_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.task_state_path.open("w", encoding="utf-8") as stream:
+            json.dump(self.task_state, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+
+    def remember_step(self, step):
+        self.task_state["last_step"] = {
+            "step": step.get("step"),
+            "skill": step.get("skill"),
+            "args": step.get("args", {}),
+        }
+        self.task_state["last_plan_status"] = "running"
+        self.try_remember_tcp_pose()
+        self.save_task_state()
+
+    def remember_plan_failure(self, error):
+        self.task_state["last_plan_status"] = "failed"
+        self.task_state["last_error"] = str(error)
+        self.save_task_state()
+
+    def try_remember_tcp_pose(self):
+        try:
+            pose = self.get_tcp_pose()
+        except RuntimeError:
+            return
+        self.task_state["tcp_pose"] = {
+            "frame_id": "world",
+            "x": round(pose.position.x, 4),
+            "y": round(pose.position.y, 4),
+            "z": round(pose.position.z, 4),
+            "qx": round(pose.orientation.x, 5),
+            "qy": round(pose.orientation.y, 5),
+            "qz": round(pose.orientation.z, 5),
+            "qw": round(pose.orientation.w, 5),
+        }
 
     def skill_observe_scene(self, args):
         del args
@@ -187,94 +309,115 @@ class SkillPlanExecutor(Node):
                     "z": round(pose.position.z, 4),
                 },
             }
+        self.task_state["last_observed_objects"] = state
         self.get_logger().info(json.dumps({"objects": state}, ensure_ascii=False))
 
-    def skill_move_ready(self, args):
-        del args
-        self.send_trajectory(
-            self.arm_client,
-            ARM_JOINTS,
-            READY_POSE,
-            duration_sec=4,
-            label="move_ready",
+    def skill_move(self, args):
+        target_type = args["target_type"]
+        tolerance = float(args.get("position_tolerance", 0.015))
+
+        if target_type == "ready":
+            self.send_trajectory(
+                self.arm_client,
+                ARM_JOINTS,
+                READY_POSE,
+                duration_sec=4,
+                label="move(ready)",
+            )
+            return
+
+        if target_type == "object":
+            object_name = self.required_arg(args, "object", "move target_type=object")
+            pose = self.get_entity_pose(object_name)
+            z_offset = float(args.get("z_offset", 0.16))
+            x = pose.position.x
+            y = pose.position.y
+            z = pose.position.z + z_offset
+            label = f"move(object={object_name})"
+        elif target_type == "region":
+            region = self.required_arg(args, "region", "move target_type=region")
+            if region not in REGIONS:
+                raise RuntimeError(f"unknown region: {region}")
+            target = REGIONS[region]
+            x = target["x"]
+            y = target["y"]
+            z = float(args.get("tcp_z", args.get("z_offset", 0.09)))
+            label = f"move(region={region})"
+            tolerance = float(args.get("position_tolerance", 0.02))
+        elif target_type == "pose":
+            pose = self.required_pose(args, "pose", "move target_type=pose")
+            x = pose["x"]
+            y = pose["y"]
+            z = pose["z"]
+            label = "move(pose)"
+        else:
+            raise RuntimeError(f"unsupported move target_type: {target_type}")
+
+        self.move_tcp_seeded_ik_joint_goal(
+            x,
+            y,
+            z,
+            label=label,
+            position_tolerance=tolerance,
         )
 
     def skill_open_gripper(self, args):
         del args
         self.command_gripper(0.0, "open_gripper")
+        self.task_state["gripper_state"] = "open"
 
     def skill_close_gripper(self, args):
         position = float(args.get("position", 0.8))
         self.command_gripper(position, "close_gripper")
+        self.task_state["gripper_state"] = "closed"
+        self.task_state["last_gripper_position"] = position
 
     def skill_attach_object(self, args):
         self.attach_object(args["object"])
+        self.task_state["attached_object"] = args["object"]
+        self.task_state["gripper_state"] = "closed"
 
     def skill_detach_object(self, args):
         del args
         self.trigger("/sim_grasp_adapter/detach")
+        self.task_state["attached_object"] = None
 
-    def skill_move_above_object(self, args):
-        pose = self.get_entity_pose(args["object"])
-        z_offset = float(args.get("z_offset", 0.16))
-        self.move_tcp_seeded_ik_joint_goal(
-            pose.position.x,
-            pose.position.y,
-            pose.position.z + z_offset,
-            label=f"move_above_object({args['object']})",
-            position_tolerance=0.015,
-        )
+    def skill_move_cartesian_path(self, args):
+        target_type = args["target_type"]
+        tolerance = float(args.get("position_tolerance", 0.015))
 
-    def skill_move_to_object(self, args):
-        pose = self.get_entity_pose(args["object"])
-        z_offset = float(args.get("z_offset", 0.055))
+        if target_type == "object":
+            object_name = self.required_arg(args, "object", "move_cartesian_path target_type=object")
+            pose = self.get_entity_pose(object_name)
+            z_offset = float(args.get("z_offset", 0.04))
+            x = pose.position.x
+            y = pose.position.y
+            z = pose.position.z + z_offset
+            label = f"move_cartesian_path(object={object_name})"
+            tolerance = float(args.get("position_tolerance", 0.012))
+        elif target_type == "pose":
+            pose = self.required_pose(args, "pose", "move_cartesian_path target_type=pose")
+            x = pose["x"]
+            y = pose["y"]
+            z = pose["z"]
+            label = "move_cartesian_path(pose)"
+        elif target_type == "relative":
+            delta = self.required_pose(args, "delta", "move_cartesian_path target_type=relative", default_zero=True)
+            tcp_pose = self.get_tcp_pose()
+            x = tcp_pose.position.x + delta["x"]
+            y = tcp_pose.position.y + delta["y"]
+            z = tcp_pose.position.z + delta["z"]
+            label = f"move_cartesian_path(relative={delta})"
+        else:
+            raise RuntimeError(f"unsupported move_cartesian_path target_type: {target_type}")
+
         self.move_tcp_cartesian_to_pose(
-            pose.position.x,
-            pose.position.y,
-            pose.position.z + z_offset,
-            label=f"move_to_object({args['object']})",
-            position_tolerance=0.012,
+            x,
+            y,
+            z,
+            label=label,
+            position_tolerance=tolerance,
         )
-
-    def skill_lift(self, args):
-        height = float(args.get("height", 0.15))
-        tcp_pose = self.get_tcp_pose()
-        self.move_tcp_cartesian_to_pose(
-            tcp_pose.position.x,
-            tcp_pose.position.y,
-            tcp_pose.position.z + height,
-            label=f"lift({height:.3f})",
-            position_tolerance=0.015,
-        )
-
-    def skill_move_to_region(self, args):
-        region = args["region"]
-        if region not in REGIONS:
-            raise RuntimeError(f"unknown region: {region}")
-
-        tcp_z = float(args.get("tcp_z", 0.09))
-        target = REGIONS[region]
-        self.move_tcp_seeded_ik_joint_goal(
-            target["x"],
-            target["y"],
-            tcp_z,
-            label=f"move_to_region({region})",
-            position_tolerance=0.02,
-        )
-
-    def skill_pick(self, args):
-        self.command_gripper(0.0, "pick/open")
-        self.skill_move_above_object({"object": args["object"], "z_offset": 0.16})
-        self.skill_move_to_object({"object": args["object"], "z_offset": 0.04})
-        self.command_gripper(0.30, "pick/close")
-        self.attach_object(args["object"])
-        self.skill_lift({"height": 0.15})
-
-    def skill_place(self, args):
-        del args
-        # MVP assumption: MoveIt/RViz or a future pose skill has already moved the object to the target pose.
-        self.trigger("/sim_grasp_adapter/detach")
-        self.command_gripper(0.0, "place/open")
 
     def skill_verify_relation(self, args):
         relation = args["relation"]
@@ -305,78 +448,28 @@ class SkillPlanExecutor(Node):
             f"relation verified: {args['object_a']} {relation} {args['object_b']}"
         )
 
-    def skill_verify_region(self, args):
-        pose = self.get_entity_pose(args["object"])
-        region = args["region"]
-        if region == "left_region":
-            ok = pose.position.y > 0.08
-        elif region == "right_region":
-            ok = pose.position.y < -0.08
-        elif region == "center_region":
-            ok = abs(pose.position.y) <= 0.08
-        elif region == "front_region":
-            ok = pose.position.x > 0.40
-        else:
-            raise RuntimeError(f"unsupported region: {region}")
+    def required_arg(self, args, name, context):
+        value = args.get(name)
+        if value is None or value == "":
+            raise RuntimeError(f"{context} requires arg: {name}")
+        return value
 
-        if not ok:
-            raise RuntimeError(f"region check failed: {args['object']} not in {region}")
-        self.get_logger().info(f"region verified: {args['object']} in {region}")
-
-    def skill_push(self, args):
-        raise RuntimeError(f"push is registered but not implemented yet: {args}")
-
-    def skill_stack(self, args):
-        top_object = args["top_object"]
-        bottom_object = args["bottom_object"]
-        if top_object == bottom_object:
-            raise RuntimeError("stack requires two different objects")
-        self.ensure_stackable_block(top_object)
-        self.ensure_stackable_block(bottom_object)
-
-        approach_clearance = float(args.get("approach_clearance", 0.10))
-        place_tcp_z_offset = float(args.get("place_tcp_z_offset", 0.105))
-        bottom_pose = self.get_entity_pose(bottom_object)
-        place_tcp_z = bottom_pose.position.z + place_tcp_z_offset
-        approach_tcp_z = place_tcp_z + approach_clearance
-
-        self.get_logger().info(
-            f"stack({top_object}, {bottom_object}): "
-            f"place_tcp_z={place_tcp_z:.3f} approach_tcp_z={approach_tcp_z:.3f}"
-        )
-        self.skill_pick({"object": top_object})
-        bottom_pose = self.get_entity_pose(bottom_object)
-        self.move_tcp_seeded_ik_joint_goal(
-            bottom_pose.position.x,
-            bottom_pose.position.y,
-            approach_tcp_z,
-            label=f"stack/above({bottom_object})",
-            position_tolerance=0.02,
-        )
-        self.move_tcp_cartesian_to_pose(
-            bottom_pose.position.x,
-            bottom_pose.position.y,
-            place_tcp_z,
-            label=f"stack/place_on({bottom_object})",
-            position_tolerance=0.015,
-        )
-        self.skill_place({})
-        self.skill_verify_relation(
-            {
-                "relation": "on",
-                "object_a": top_object,
-                "object_b": bottom_object,
-            }
-        )
-
-    def ensure_stackable_block(self, object_name):
-        metadata = OBJECTS.get(object_name)
-        if metadata is None:
-            raise RuntimeError(f"unknown object: {object_name}")
-        if metadata.get("class") != "block":
-            raise RuntimeError(f"{object_name} is not stackable in the MVP scene")
+    def required_pose(self, args, name, context, default_zero=False):
+        value = args.get(name)
+        if not isinstance(value, dict):
+            raise RuntimeError(f"{context} requires object arg: {name}")
+        pose = {}
+        for axis in ("x", "y", "z"):
+            if axis not in value:
+                if default_zero:
+                    pose[axis] = 0.0
+                    continue
+                raise RuntimeError(f"{context}.{name} requires number field: {axis}")
+            pose[axis] = float(value[axis])
+        return pose
 
     def move_tcp_to_pose(self, x, y, z, label, position_tolerance=0.015):
+        self.require_runtime_tcp_z(z, label)
         current_pose = self.get_tcp_pose()
         target = Pose()
         target.position.x = x
@@ -393,6 +486,7 @@ class SkillPlanExecutor(Node):
         self.call_move_to_pose(target, label)
 
     def move_tcp_cartesian_to_pose(self, x, y, z, label, position_tolerance=0.015):
+        self.require_runtime_tcp_z(z, label)
         current_pose = self.get_tcp_pose()
         target = Pose()
         target.position.x = x
@@ -426,7 +520,12 @@ class SkillPlanExecutor(Node):
         pose.orientation = transform.transform.rotation
         return pose
 
+    def require_runtime_tcp_z(self, z, label):
+        if z < MIN_TCP_Z:
+            raise RuntimeError(f"{label}: TCP target z={z:.3f} is below safety minimum {MIN_TCP_Z:.2f} m")
+
     def move_tcp_seeded_ik_joint_goal(self, x, y, z, label, position_tolerance=0.015):
+        self.require_runtime_tcp_z(z, label)
         current_pose = self.get_tcp_pose()
         target = Pose()
         target.position.x = x
@@ -821,6 +920,10 @@ def parse_args():
         action="store_true",
         help="Validate the plan against skill_library without executing ROS actions/services.",
     )
+    parser.add_argument(
+        "--task-state-file",
+        help=f"JSON task memory file. Defaults to $UR5_TASK_STATE_FILE or {DEFAULT_TASK_STATE_FILE}.",
+    )
     return parser.parse_args()
 
 
@@ -830,7 +933,7 @@ def main():
         plan = json.load(stream)
 
     rclpy.init()
-    node = SkillPlanExecutor()
+    node = SkillPlanExecutor(task_state_file=args.task_state_file)
     try:
         if args.validate_only:
             node.validate_plan(plan)
@@ -839,6 +942,8 @@ def main():
             node.execute_plan(plan)
     except (PlanValidationError, RuntimeError) as exc:
         node.get_logger().error(str(exc))
+        if not args.validate_only:
+            node.remember_plan_failure(exc)
         node.destroy_node()
         rclpy.shutdown()
         sys.exit(1)

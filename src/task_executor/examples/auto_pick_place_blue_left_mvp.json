@@ -1,6 +1,7 @@
 {
   "task_id": "auto_pick_place_blue_left_mvp",
   "user_command": "pick the blue block and place it in the left region",
+  "assistant_message": "I will pick the blue block, carry it to the left region, then release it.",
   "plan": [
     {
       "step": 1,
@@ -9,31 +10,71 @@
     },
     {
       "step": 2,
-      "skill": "pick",
+      "skill": "open_gripper",
+      "args": {}
+    },
+    {
+      "step": 3,
+      "skill": "move",
+      "args": {
+        "target_type": "object",
+        "object": "blue_block",
+        "z_offset": 0.16
+      }
+    },
+    {
+      "step": 4,
+      "skill": "move_cartesian_path",
+      "args": {
+        "target_type": "object",
+        "object": "blue_block",
+        "z_offset": 0.04
+      }
+    },
+    {
+      "step": 5,
+      "skill": "close_gripper",
+      "args": {
+        "position": 0.3
+      }
+    },
+    {
+      "step": 6,
+      "skill": "attach_object",
       "args": {
         "object": "blue_block"
       }
     },
     {
-      "step": 3,
-      "skill": "move_to_region",
+      "step": 7,
+      "skill": "move_cartesian_path",
       "args": {
+        "target_type": "relative",
+        "delta": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.15
+        }
+      }
+    },
+    {
+      "step": 8,
+      "skill": "move",
+      "args": {
+        "target_type": "region",
         "region": "left_region",
         "tcp_z": 0.09
       }
     },
     {
-      "step": 4,
-      "skill": "place",
+      "step": 9,
+      "skill": "detach_object",
       "args": {}
     },
     {
-      "step": 5,
-      "skill": "verify_region",
-      "args": {
-        "object": "blue_block",
-        "region": "left_region"
-      }
+      "step": 10,
+      "skill": "open_gripper",
+      "args": {}
     }
   ]
 }

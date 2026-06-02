@@ -1,6 +1,7 @@
 {
   "task_id": "auto_stack_blue_on_green_mvp",
   "user_command": "stack the blue block on the green block using atomic skills",
+  "assistant_message": "I will pick the blue block, move above the green block, descend with a Cartesian placement move, release it, and verify the stack.",
   "plan": [
     {
       "step": 1,
@@ -14,16 +15,18 @@
     },
     {
       "step": 3,
-      "skill": "move_above_object",
+      "skill": "move",
       "args": {
+        "target_type": "object",
         "object": "blue_block",
         "z_offset": 0.16
       }
     },
     {
       "step": 4,
-      "skill": "move_to_object",
+      "skill": "move_cartesian_path",
       "args": {
+        "target_type": "object",
         "object": "blue_block",
         "z_offset": 0.04
       }
@@ -44,23 +47,30 @@
     },
     {
       "step": 7,
-      "skill": "lift",
+      "skill": "move_cartesian_path",
       "args": {
-        "height": 0.15
+        "target_type": "relative",
+        "delta": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.15
+        }
       }
     },
     {
       "step": 8,
-      "skill": "move_above_object",
+      "skill": "move",
       "args": {
+        "target_type": "object",
         "object": "green_block",
         "z_offset": 0.205
       }
     },
     {
       "step": 9,
-      "skill": "move_to_object",
+      "skill": "move_cartesian_path",
       "args": {
+        "target_type": "object",
         "object": "green_block",
         "z_offset": 0.105
       }

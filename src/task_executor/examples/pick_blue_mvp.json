@@ -1,6 +1,7 @@
 {
   "task_id": "manual_pick_blue_mvp",
   "user_command": "pick blue block from current gripper pose",
+  "assistant_message": "I will pick the blue block from the current scene using a safe approach and retreat.",
   "plan": [
     {
       "step": 1,
@@ -9,13 +10,50 @@
     },
     {
       "step": 2,
-      "skill": "pick",
+      "skill": "move",
+      "args": {
+        "target_type": "object",
+        "object": "blue_block",
+        "z_offset": 0.16
+      }
+    },
+    {
+      "step": 3,
+      "skill": "move_cartesian_path",
+      "args": {
+        "target_type": "object",
+        "object": "blue_block",
+        "z_offset": 0.04
+      }
+    },
+    {
+      "step": 4,
+      "skill": "close_gripper",
+      "args": {
+        "position": 0.3
+      }
+    },
+    {
+      "step": 5,
+      "skill": "attach_object",
       "args": {
         "object": "blue_block"
       }
     },
     {
-      "step": 3,
+      "step": 6,
+      "skill": "move_cartesian_path",
+      "args": {
+        "target_type": "relative",
+        "delta": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.15
+        }
+      }
+    },
+    {
+      "step": 7,
       "skill": "observe_scene",
       "args": {}
     }

@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,7 +19,7 @@ HTML = """<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>UR5 Task Console</title>
+  <title>Robot Task Planner</title>
   <style>
     :root {
       color-scheme: light;
@@ -217,6 +218,25 @@ HTML = """<!doctype html>
       color: var(--muted);
       font-size: 12px;
     }
+    .dialog-panel {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfcfd;
+      padding: 10px;
+      display: grid;
+      gap: 8px;
+    }
+    .dialog-bubble {
+      min-height: 44px;
+      border-radius: 8px;
+      background: #fff;
+      border: 1px solid var(--line);
+      padding: 10px 12px;
+      font-size: 14px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+      color: var(--ink);
+    }
     .step-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -378,7 +398,7 @@ HTML = """<!doctype html>
 </head>
 <body>
   <header>
-    <h1>UR5 Task Console</h1>
+    <h1>Robot Task Planner</h1>
     <div id="status" class="status">idle</div>
   </header>
   <main>
@@ -416,7 +436,16 @@ HTML = """<!doctype html>
         </div>
         <div>
           <label for="model">Model</label>
-          <select id="model"></select>
+          <input id="model" list="modelList">
+          <datalist id="modelList"></datalist>
+        </div>
+        <div>
+          <label for="planTimeout">Plan Timeout (sec)</label>
+          <input id="planTimeout" type="number" min="30" max="7200" step="30" value="1200">
+        </div>
+        <div>
+          <label for="numPredict">Max Output Tokens</label>
+          <input id="numPredict" type="number" min="512" max="32768" step="512" value="4096">
         </div>
       </div>
       <div class="toolbar">
@@ -449,6 +478,10 @@ HTML = """<!doctype html>
           <span id="planState" class="badge">idle</span>
         </div>
       </div>
+      <div class="dialog-panel">
+        <label>Assistant</label>
+        <div id="assistantMessage" class="dialog-bubble">Waiting for a plan.</div>
+      </div>
       <div id="steps" class="step-grid">
         <div class="empty">Generate a plan to inspect skill order and arguments.</div>
       </div>
@@ -462,25 +495,17 @@ HTML = """<!doctype html>
     const $ = (id) => document.getElementById(id);
     const status = $("status");
     const modelOptions = {
-      ollama: ["gemma4:latest", "qwen3.5:27b-q4_K_M"],
+      ollama: ["qwen3.5:27b-q4_K_M", "gemma4:latest"],
       openai: ["gpt-5.2", "gpt-5.1", "gpt-4.1"]
     };
     const availableSkills = [
       "attach_object",
       "close_gripper",
       "detach_object",
-      "lift",
-      "move_above_object",
-      "move_ready",
-      "move_to_object",
-      "move_to_region",
+      "move",
+      "move_cartesian_path",
       "observe_scene",
       "open_gripper",
-      "pick",
-      "place",
-      "push",
-      "stack",
-      "verify_region",
       "verify_relation"
     ];
     let currentPlan = null;
@@ -506,16 +531,27 @@ HTML = """<!doctype html>
     function refreshModels() {
       const provider = $("provider").value;
       const selected = $("model").value;
-      $("model").innerHTML = "";
+      $("modelList").innerHTML = "";
       for (const model of modelOptions[provider]) {
         const option = document.createElement("option");
         option.value = model;
-        option.textContent = model;
-        $("model").appendChild(option);
+        $("modelList").appendChild(option);
       }
-      if (modelOptions[provider].includes(selected)) {
-        $("model").value = selected;
+      if (!selected || modelOptions[provider].includes(selected)) {
+        $("model").value = selected || modelOptions[provider][0];
       }
+    }
+
+    function planTimeoutSec() {
+      const timeout = Number.parseInt($("planTimeout").value, 10);
+      if (!Number.isFinite(timeout) || timeout < 30) return 1200;
+      return Math.min(timeout, 7200);
+    }
+
+    function numPredict() {
+      const tokens = Number.parseInt($("numPredict").value, 10);
+      if (!Number.isFinite(tokens) || tokens < 512) return 4096;
+      return Math.min(tokens, 32768);
     }
 
     function setBusy(text) {
@@ -634,6 +670,7 @@ HTML = """<!doctype html>
       currentPlan = {
         task_id: "manual_plan",
         user_command: command,
+        assistant_message: "Manual plan editing.",
         plan: []
       };
       return currentPlan;
@@ -645,6 +682,7 @@ HTML = """<!doctype html>
       $("plan").value = pretty(plan);
       $("planName").textContent = plan.task_id || "Generated Plan";
       $("planMeta").textContent = `${planSteps(plan).length} skill step(s) | ${plan.user_command || $("command").value}`;
+      $("assistantMessage").textContent = plan.assistant_message || "No assistant message provided.";
     }
 
     function markPlanEdited() {
@@ -786,10 +824,32 @@ HTML = """<!doctype html>
     });
 
     $("generateBtn").onclick = () => run("generating plan", async () => {
-      const data = await api("/api/generate_plan", {command: $("command").value, provider: $("provider").value, model: $("model").value});
-      renderPlan(data.plan, data.step_statuses);
-      setPlanBadge("generated", "ok");
-      appendLog("generated plan", data.stdout || data.plan);
+      setPlanBadge("generating", "running");
+      $("assistantMessage").textContent = "Generating a plan...";
+      const start = await api("/api/generate_plan_async", {
+        command: $("command").value,
+        provider: $("provider").value,
+        model: $("model").value,
+        timeout_sec: planTimeoutSec(),
+        num_predict: numPredict()
+      });
+      let lastLogLength = 0;
+      while (true) {
+        const job = await api(`/api/generation/${start.job_id}`, null, true);
+        status.textContent = job.progress || "generating plan";
+        if (job.log && job.log.length > lastLogLength) {
+          appendLog("generation update", job.log.slice(lastLogLength));
+          lastLogLength = job.log.length;
+        }
+        if (job.done) {
+          setPlanBadge(job.returncode === 0 ? "generated" : "generate failed", job.returncode === 0 ? "ok" : "failed");
+          if (job.returncode !== 0 || !job.plan) throw job;
+          renderPlan(job.plan, job.step_statuses);
+          appendLog("generated plan", job.stdout || job.plan);
+          return;
+        }
+        await sleep(1000);
+      }
     });
 
     $("validateBtn").onclick = () => run("validating", async () => {
@@ -876,7 +936,10 @@ HTML = """<!doctype html>
       }
     };
 
-    $("provider").onchange = refreshModels;
+    $("provider").onchange = () => {
+      $("model").value = "";
+      refreshModels();
+    };
     refreshModels();
     setPlanBadge("idle");
   </script>
@@ -887,18 +950,22 @@ HTML = """<!doctype html>
 
 EXECUTION_JOBS = {}
 EXECUTION_LOCK = threading.Lock()
+GENERATION_JOBS = {}
+GENERATION_LOCK = threading.Lock()
 STT_MODELS = {}
 STT_LOCK = threading.Lock()
 
 
 class TaskUIHandler(BaseHTTPRequestHandler):
-    server_version = "UR5TaskConsole/0.1"
+    server_version = "RobotTaskPlanner/0.1"
 
     def do_GET(self):
         if self.path == "/":
             self.send_html(HTML)
         elif self.path == "/api/world_state":
             self.handle_world_state()
+        elif self.path.startswith("/api/generation/"):
+            self.handle_generation_status()
         elif self.path.startswith("/api/execution/"):
             self.handle_execution_status()
         else:
@@ -910,6 +977,8 @@ class TaskUIHandler(BaseHTTPRequestHandler):
                 self.handle_prompt()
             elif self.path == "/api/generate_plan":
                 self.handle_generate_plan()
+            elif self.path == "/api/generate_plan_async":
+                self.handle_generate_plan_async()
             elif self.path == "/api/validate_plan":
                 self.handle_validate_plan()
             elif self.path == "/api/execute_plan":
@@ -951,15 +1020,23 @@ class TaskUIHandler(BaseHTTPRequestHandler):
     def run_command(self, command, timeout=120):
         env = os.environ.copy()
         env.setdefault("ROS_LOG_DIR", "/tmp/ros_logs")
-        result = subprocess.run(
-            command,
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-            env=env,
-        )
+        try:
+            result = subprocess.run(
+                command,
+                check=False,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=timeout,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as exc:
+            return {
+                "returncode": 124,
+                "stdout": exc.stdout or "",
+                "stderr": f"command timed out after {timeout} seconds",
+                "command": command,
+            }
         return {
             "returncode": result.returncode,
             "stdout": result.stdout,
@@ -1009,6 +1086,8 @@ class TaskUIHandler(BaseHTTPRequestHandler):
         command = body.get("command", "")
         provider = body.get("provider", "openai")
         model = body.get("model") or self.default_model(provider)
+        model_timeout, command_timeout = self.request_generation_timeouts(body, provider, model)
+        num_predict = self.request_num_predict(body)
         with tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False) as stream:
             output_path = stream.name
         result = self.run_command(
@@ -1023,11 +1102,13 @@ class TaskUIHandler(BaseHTTPRequestHandler):
                 "--model",
                 model,
                 "--timeout-sec",
-                "180",
+                str(model_timeout),
+                "--num-predict",
+                str(num_predict),
                 "--output",
                 output_path,
             ],
-            timeout=210,
+            timeout=command_timeout,
         )
         if result["returncode"] != 0:
             self.send_json(result, HTTPStatus.BAD_GATEWAY)
@@ -1046,8 +1127,77 @@ class TaskUIHandler(BaseHTTPRequestHandler):
 
     def default_model(self, provider):
         if provider == "ollama":
-            return "gemma4:latest"
+            return "qwen3.5:27b-q4_K_M"
         return "gpt-5.2"
+
+    def generation_timeouts(self, provider, model):
+        if provider == "ollama" and "qwen" in (model or "").lower():
+            return 600, 660
+        if provider == "ollama":
+            return 240, 300
+        return 180, 240
+
+    def request_generation_timeouts(self, body, provider, model):
+        timeout_sec = self.parse_timeout_sec(body.get("timeout_sec"))
+        if timeout_sec is not None:
+            return timeout_sec, timeout_sec + 60
+        return self.generation_timeouts(provider, model)
+
+    def parse_timeout_sec(self, value):
+        if value in (None, ""):
+            return None
+        try:
+            timeout_sec = int(value)
+        except (TypeError, ValueError):
+            return None
+        return min(max(timeout_sec, 30), 7200)
+
+    def request_num_predict(self, body):
+        try:
+            num_predict = int(body.get("num_predict", 4096))
+        except (TypeError, ValueError):
+            return 4096
+        return min(max(num_predict, 512), 32768)
+
+    def handle_generate_plan_async(self):
+        body = self.read_body()
+        command = body.get("command", "")
+        provider = body.get("provider", "openai")
+        model = body.get("model") or self.default_model(provider)
+        model_timeout, command_timeout = self.request_generation_timeouts(body, provider, model)
+        num_predict = self.request_num_predict(body)
+        if not command.strip():
+            self.send_json({"error": "command is required"}, HTTPStatus.BAD_REQUEST)
+            return
+        job = self.start_generation_job(command, provider, model, model_timeout, command_timeout, num_predict)
+        self.send_json({
+            "job_id": job["job_id"],
+            "done": False,
+            "progress": job["progress"],
+            "log": job["log"],
+        })
+
+    def handle_generation_status(self):
+        job_id = self.path.rsplit("/", 1)[-1]
+        with GENERATION_LOCK:
+            job = GENERATION_JOBS.get(job_id)
+            if job is None:
+                self.send_json({"error": "generation job not found"}, HTTPStatus.NOT_FOUND)
+                return
+            payload = {
+                "job_id": job["job_id"],
+                "done": job["done"],
+                "returncode": job["returncode"],
+                "progress": job["progress"],
+                "plan": job["plan"],
+                "step_statuses": job["step_statuses"],
+                "stdout": job["stdout"],
+                "stderr": job["stderr"],
+                "log": job["log"],
+                "error": job["error"],
+            }
+        status = HTTPStatus.OK if payload["returncode"] in (None, 0) else HTTPStatus.BAD_GATEWAY
+        self.send_json(payload, status)
 
     def handle_validate_plan(self):
         body = self.read_body()
@@ -1189,6 +1339,155 @@ class TaskUIHandler(BaseHTTPRequestHandler):
             ["ros2", "run", "task_executor", "execute_skill_plan.py", path, *extra_args],
             timeout=timeout,
         )
+
+    def start_generation_job(
+        self,
+        command_text,
+        provider,
+        model,
+        model_timeout=None,
+        command_timeout=None,
+        num_predict=4096,
+    ):
+        job_id = uuid.uuid4().hex
+        if model_timeout is None or command_timeout is None:
+            model_timeout, command_timeout = self.generation_timeouts(provider, model)
+        with tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False) as stream:
+            output_path = stream.name
+
+        command = [
+            "ros2",
+            "run",
+            "task_executor",
+            "generate_skill_plan.py",
+            command_text,
+            "--provider",
+            provider,
+            "--model",
+            model,
+            "--timeout-sec",
+            str(model_timeout),
+            "--num-predict",
+            str(num_predict),
+            "--output",
+            output_path,
+        ]
+        job = {
+            "job_id": job_id,
+            "command_text": command_text,
+            "provider": provider,
+            "model": model,
+            "output_path": output_path,
+            "model_timeout": model_timeout,
+            "num_predict": num_predict,
+            "timeout": command_timeout,
+            "done": False,
+            "returncode": None,
+            "progress": f"starting {provider}:{model} (timeout {model_timeout}s, max tokens {num_predict})",
+            "plan": None,
+            "step_statuses": [],
+            "stdout": "",
+            "stderr": "",
+            "log": f"starting {provider}:{model} with timeout {model_timeout}s and max tokens {num_predict}\n",
+            "error": "",
+        }
+        with GENERATION_LOCK:
+            GENERATION_JOBS[job_id] = job
+
+        env = os.environ.copy()
+        env.setdefault("ROS_LOG_DIR", "/tmp/ros_logs")
+        thread = threading.Thread(
+            target=self.run_generation_job,
+            args=(job_id, command, env),
+            daemon=True,
+        )
+        thread.start()
+        return job
+
+    def run_generation_job(self, job_id, command, env):
+        with GENERATION_LOCK:
+            job = GENERATION_JOBS[job_id]
+            output_path = job["output_path"]
+            model = job["model"]
+            timeout = job["timeout"]
+        started_at = time.monotonic()
+
+        try:
+            process = subprocess.Popen(
+                command,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=env,
+            )
+        except OSError as exc:
+            with GENERATION_LOCK:
+                job = GENERATION_JOBS[job_id]
+                job["done"] = True
+                job["returncode"] = 127
+                job["error"] = str(exc)
+                job["stderr"] = str(exc)
+                job["progress"] = "generation failed"
+                job["log"] += f"{exc}\n"
+            return
+
+        output = ""
+        last_tick = -1
+        while True:
+            try:
+                chunk, _ = process.communicate(timeout=1)
+                output += chunk or ""
+                break
+            except subprocess.TimeoutExpired:
+                elapsed = int(time.monotonic() - started_at)
+                if elapsed > timeout:
+                    process.kill()
+                    chunk, _ = process.communicate()
+                    output += chunk or ""
+                    with GENERATION_LOCK:
+                        job = GENERATION_JOBS[job_id]
+                        job["done"] = True
+                        job["returncode"] = 124
+                        job["stdout"] = output
+                        job["stderr"] = f"generation timed out after {timeout} seconds"
+                        job["error"] = job["stderr"]
+                        job["progress"] = "generation timed out"
+                        job["log"] += f"generation timed out after {timeout} seconds\n"
+                    return
+                tick = elapsed // 10
+                if tick != last_tick:
+                    last_tick = tick
+                    progress = f"generating with {model} ({elapsed}s elapsed)"
+                    with GENERATION_LOCK:
+                        job = GENERATION_JOBS[job_id]
+                        job["progress"] = progress
+                        job["log"] += f"{progress}\n"
+
+        returncode = process.returncode
+        plan = None
+        error = ""
+        if returncode == 0:
+            try:
+                plan = json.loads(Path(output_path).read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                returncode = 1
+                error = str(exc)
+        else:
+            error = self.last_log_line(output) or f"command failed with return code {returncode}"
+
+        with GENERATION_LOCK:
+            job = GENERATION_JOBS[job_id]
+            job["done"] = True
+            job["returncode"] = returncode
+            job["plan"] = plan
+            job["step_statuses"] = self.make_step_statuses(plan, "pending") if plan else []
+            job["stdout"] = output
+            job["stderr"] = "" if returncode == 0 else output
+            job["error"] = error
+            job["progress"] = "plan generated" if returncode == 0 else "generation failed"
+            job["log"] += output
+            if error:
+                job["log"] += f"{error}\n"
 
     def start_execution_job(self, plan):
         job_id = uuid.uuid4().hex
@@ -1396,7 +1695,7 @@ def parse_args():
 def main():
     args = parse_args()
     server = ThreadingHTTPServer((args.host, args.port), TaskUIHandler)
-    print(f"UR5 Task Console: http://{args.host}:{args.port}")
+    print(f"Robot Task Planner: http://{args.host}:{args.port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

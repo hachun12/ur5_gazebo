@@ -110,12 +110,17 @@ ros2 run task_executor generate_skill_plan.py \
 
 ## Atomic Skill Policy
 
-`generate_skill_plan.py` 預設會拒絕 composite/debug skill，例如：
+`generate_skill_plan.py` 目前只允許基礎 primitive skill。`pick`、`place`、`stack` 這類任務名稱只存在於 prompt recipe，不再是 registry skill。
 
 ```text
-pick
-place
-stack
+observe_scene
+move
+move_cartesian_path
+open_gripper
+close_gripper
+attach_object
+detach_object
+verify_relation
 ```
 
 LLM 應輸出 atomic skill sequence，例如 stack：
@@ -123,22 +128,16 @@ LLM 應輸出 atomic skill sequence，例如 stack：
 ```text
 observe_scene
 open_gripper
-move_above_object(blue_block)
-move_to_object(blue_block)
+move(target_type=object, object=blue_block, z_offset=0.16)
+move_cartesian_path(target_type=object, object=blue_block, z_offset=0.04)
 close_gripper
 attach_object(blue_block)
-lift
-move_above_object(green_block)
-move_to_object(green_block)
+move_cartesian_path(target_type=relative, delta={x: 0, y: 0, z: 0.15})
+move(target_type=object, object=green_block, z_offset=0.205)
+move_cartesian_path(target_type=object, object=green_block, z_offset=0.105)
 detach_object
 open_gripper
 verify_relation(on, blue_block, green_block)
-```
-
-若只是人工 debug shortcut，可加：
-
-```bash
---allow-composite
 ```
 
 ## Prompt Policy Configuration
@@ -154,7 +153,7 @@ This file controls:
 - base planner rules
 - atomic skill allow-list
 - default planning parameters
-- task recipes such as pick, place, and stack
+- task recipes such as pick, place, and stack, expanded into primitive skills
 
 `generate_skill_plan.py` still reads each skill schema from:
 

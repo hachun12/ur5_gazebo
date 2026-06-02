@@ -1,0 +1,47 @@
+skill_id: move
+description: Move gripper_tcp to a named target using seeded IK followed by MoveIt joint-space planning, or move the arm to the ready joint pose.
+category: motion
+parameters:
+  target_type:
+    type: string
+    required: true
+    enum: [ready, object, region, pose]
+  object:
+    type: string
+    required: false
+  region:
+    type: string
+    required: false
+    enum: [left_region, center_region, right_region, front_region]
+  pose:
+    type: object
+    required: false
+  z_offset:
+    type: number
+    required: false
+  tcp_z:
+    type: number
+    required: false
+  position_tolerance:
+    type: number
+    required: false
+preconditions:
+  - move_group_running_or_arm_controller_active
+effects:
+  - gripper_tcp_at_target_or_arm_at_ready_pose
+motion_requirements:
+  planner: seeded_ik_joint_goal_ompl_or_direct_joint_trajectory
+ros_interfaces:
+  services:
+    - /gazebo/get_entity_state
+    - /compute_ik
+  actions:
+    - /move_action
+    - /ur5_arm_controller/follow_joint_trajectory
+failure_modes:
+  - target_missing
+  - move_group_unavailable
+  - ik_failed
+  - planning_failed
+  - execution_failed
+recovery_policy: stop_and_report_failure

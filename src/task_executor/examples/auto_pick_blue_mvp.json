@@ -1,6 +1,7 @@
 {
   "task_id": "auto_pick_blue_mvp",
   "user_command": "automatically move to and pick the blue block",
+  "assistant_message": "I will approach the blue block from above, grasp it, attach it in simulation, and retreat upward safely.",
   "plan": [
     {
       "step": 1,
@@ -14,16 +15,18 @@
     },
     {
       "step": 3,
-      "skill": "move_above_object",
+      "skill": "move",
       "args": {
+        "target_type": "object",
         "object": "blue_block",
         "z_offset": 0.16
       }
     },
     {
       "step": 4,
-      "skill": "move_to_object",
+      "skill": "move_cartesian_path",
       "args": {
+        "target_type": "object",
         "object": "blue_block",
         "z_offset": 0.04
       }
@@ -44,9 +47,14 @@
     },
     {
       "step": 7,
-      "skill": "lift",
+      "skill": "move_cartesian_path",
       "args": {
-        "height": 0.15
+        "target_type": "relative",
+        "delta": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.15
+        }
       }
     }
   ]

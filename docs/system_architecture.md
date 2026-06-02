@@ -222,11 +222,10 @@ Example responsibilities:
 ```yaml
 atomic_skills:
   - observe_scene
-  - move_above_object
-  - move_to_object
+  - move
+  - move_cartesian_path
   - close_gripper
   - attach_object
-  - lift
   - detach_object
   - verify_relation
 ```
@@ -238,7 +237,8 @@ The prompt policy is where we teach the LLM how to combine skills. The skill YAM
 Each skill YAML file defines a skill id, description, and argument schema. Example:
 
 ```text
-src/skill_library/config/skills/move_above_object.yaml
+src/skill_library/config/skills/move.yaml
+src/skill_library/config/skills/move_cartesian_path.yaml
 src/skill_library/config/skills/close_gripper.yaml
 src/skill_library/config/skills/attach_object.yaml
 ```
@@ -265,8 +265,8 @@ src/task_executor/scripts/execute_skill_plan.py
 For example:
 
 ```text
-skill_move_above_object()
-skill_move_to_object()
+skill_move()
+skill_move_cartesian_path()
 skill_close_gripper()
 skill_attach_object()
 skill_verify_relation()
@@ -288,8 +288,9 @@ A generated plan is a JSON object with consecutive numbered steps:
     },
     {
       "step": 2,
-      "skill": "move_above_object",
+      "skill": "move",
       "args": {
+        "target_type": "object",
         "object": "blue_block",
         "z_offset": 0.16
       }
@@ -389,6 +390,37 @@ ros2 run task_executor generate_skill_plan.py \
 ```
 
 The current object and region names are intentionally fixed so the LLM cannot invent arbitrary scene entities.
+
+## Task State Memory
+
+World state describes object poses, but the planner also needs task execution memory such as whether the gripper is currently open and whether an object is already attached. The executor writes this memory after each successful skill step to:
+
+```text
+/tmp/ur5_task_state.json
+```
+
+`generate_skill_plan.py` reads the same file by default and inserts it into the prompt as `task_state`. This lets the next plan continue from the current manipulation state instead of always assuming an empty gripper.
+
+The memory file path can be overridden with:
+
+```bash
+export UR5_TASK_STATE_FILE=/tmp/my_ur5_task_state.json
+ros2 run task_executor generate_skill_plan.py "任務" --task-state-file /tmp/my_ur5_task_state.json
+ros2 run task_executor execute_skill_plan.py plan.json --task-state-file /tmp/my_ur5_task_state.json
+```
+
+Current remembered fields include:
+
+```text
+gripper_state
+attached_object
+last_step
+last_plan_status
+tcp_pose
+last_observed_objects
+```
+
+Motion safety is enforced at both prompt and executor layers: planned TCP world-frame `z` targets must stay at or above `0.04 m`, and executor motion helpers reject runtime TCP targets below that height.
 
 Objects:
 

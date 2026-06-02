@@ -43,46 +43,37 @@ ros2 run task_executor execute_skill_plan.py <plan.json> --validate-only
 
 ```text
 observe_scene()
-move_ready()
+move(target_type=ready|object|region|pose, ...)
+move_cartesian_path(target_type=object|pose|relative, ...)
 open_gripper()
 close_gripper()
 attach_object(object)
 detach_object()
-pick(object)
-place(object, target?)
-stack(top_object, bottom_object)
 verify_relation(relation, object_a, object_b)
-verify_region(object, region)
-```
-
-已註冊但尚未實作自動運動：
-
-```text
-push(object, direction, distance)
 ```
 
 ## Important MVP Assumption
 
-目前 `pick(object)` 已經會自動呼叫 MoveIt pose-goal 做分段接近，但仍是 MVP。
+`pick`、`place`、`stack` 目前不是 skill id，而是由 planner recipe 展開成 primitive sequence。
 
-`pick(object)` 流程：
+Pick 流程：
 
 ```text
 open_gripper
-move_above_object(object, z_offset=0.16)
-move_to_object(object, z_offset=0.035)
-close_gripper(position=0.70)
+move(target_type=object, object=object, z_offset=0.16)
+move_cartesian_path(target_type=object, object=object, z_offset=0.04)
+close_gripper(position=0.3)
 attach_object(object)
-lift(height=0.15)
+move_cartesian_path(target_type=relative, delta={x: 0, y: 0, z: 0.15})
 ```
 
-`move_above_object` 目前採用 seeded IK + joint-space OMPL：先用目前 `/joint_states` 當 IK seed 求 `gripper_tcp` 目標 pose 的 IK 解，再將這組明確 joint goal 交給 MoveIt `/move_action` 規劃。這保留避障規劃能力，同時避免純 pose-goal sampler 抽到 wrist flip / elbow branch 的怪解。
+`move` 對 object/region/pose 目標採用 seeded IK + joint-space OMPL：先用目前 `/joint_states` 當 IK seed 求 `gripper_tcp` 目標 pose 的 IK 解，再將這組明確 joint goal 交給 MoveIt `/move_action` 規劃。這保留避障規劃能力，同時避免純 pose-goal sampler 抽到 wrist flip / elbow branch 的怪解。`move(target_type=ready)` 則直接送 ready joint trajectory。
 
-`move_to_object` 與 `lift` 則透過 `/compute_cartesian_path` 產生直線段，再用 `/execute_trajectory` 執行。這樣接近物件與抬升時不讓 OMPL 自由繞路。
+`move_cartesian_path` 透過 `/compute_cartesian_path` 產生直線段，再用 `/execute_trajectory` 執行。這樣接近物件、放置下探與抬升時不讓 OMPL 自由繞路。
 
 為了保守，executor 會保留目前 `gripper_tcp` 姿態，只改 TCP 位置。這避免第一版就硬編一個可能與 URDF TCP 軸向不一致的 grasp quaternion。
 
-注意：物件在手指中間時，不應命令 Robotiq trajectory controller 全閉到 `0.8`。Gazebo 中手指接觸方塊後 joint 無法到達全閉目標，`joint_trajectory_controller` 會回報 `PATH_TOLERANCE_VIOLATED`。MVP pick 目前使用 `position=0.70` 作為抓取閉合量。
+注意：物件在手指中間時，不應命令 Robotiq trajectory controller 全閉到 `0.8`。Gazebo 中手指接觸方塊後 joint 無法到達全閉目標，`joint_trajectory_controller` 會回報 `PATH_TOLERANCE_VIOLATED`。MVP pick recipe 目前使用 `position=0.3` 作為抓取閉合量。
 
 `place(...)` 目前仍是假設使用者已透過 RViz/MoveIt 或其他 skill 將已附著物件移到目標上方：
 
@@ -91,15 +82,14 @@ detach_object
 open_gripper
 ```
 
-`pick`、`place`、`stack` 是第一版 composite/debug shortcut。它們可以保留給 smoke test 或人工 baseline，但 LLM planner 預設應輸出 atomic sequence。
-
-`stack(top_object, bottom_object)` shortcut 內部流程：
+Stack recipe 內部流程：
 
 ```text
-pick(top_object)
-move above bottom_object with seeded IK + joint-space OMPL
-Cartesian descend to stack placement height
-place()
+pick primitive sequence for top_object
+move(target_type=object, object=bottom_object, z_offset=0.205)
+move_cartesian_path(target_type=object, object=bottom_object, z_offset=0.105)
+detach_object
+open_gripper
 verify_relation(on, top_object, bottom_object)
 ```
 
@@ -117,13 +107,13 @@ place_tcp_z_offset:   bottom_object center 到 gripper_tcp 放置高度的 z off
 ```text
 observe_scene
 open_gripper
-move_above_object(top_object)
-move_to_object(top_object)
+move(target_type=object, object=top_object, z_offset=0.16)
+move_cartesian_path(target_type=object, object=top_object, z_offset=0.04)
 close_gripper
 attach_object(top_object)
-lift
-move_above_object(bottom_object, stack_clearance)
-move_to_object(bottom_object, stack_place_height)
+move_cartesian_path(target_type=relative, delta={x: 0, y: 0, z: 0.15})
+move(target_type=object, object=bottom_object, z_offset=0.205)
+move_cartesian_path(target_type=object, object=bottom_object, z_offset=0.105)
 detach_object
 open_gripper
 verify_relation(on, top_object, bottom_object)
@@ -206,26 +196,23 @@ Validator 會檢查：
 已新增 seeded IK transit skill：
 
 ```text
-move_above_object(object, z_offset)
-move_to_region(region, tcp_z)
+move(target_type=object, object=..., z_offset=...)
+move(target_type=region, region=..., tcp_z=...)
+move(target_type=pose, pose={x, y, z})
+move(target_type=ready)
 ```
 
 已新增 Cartesian segment skills：
 
 ```text
-move_to_object(object)
-lift(height)
-```
-
-已新增 stack MVP：
-
-```text
-stack(top_object, bottom_object, approach_clearance?, place_tcp_z_offset?)
+move_cartesian_path(target_type=object, object=..., z_offset=...)
+move_cartesian_path(target_type=pose, pose={x, y, z})
+move_cartesian_path(target_type=relative, delta={x, y, z})
 ```
 
 ## Named Regions
 
-目前 `move_to_region(region, tcp_z)` 先使用固定桌面區域：
+目前 `move(target_type=region, region=..., tcp_z=...)` 先使用固定桌面區域：
 
 ```text
 left_region:   x=0.35, y= 0.22

@@ -1,10 +1,11 @@
 {
   "task_id": "manual_place_current_mvp",
   "user_command": "place currently attached object at current gripper pose",
+  "assistant_message": "I will release the currently attached object at the current gripper pose and open the gripper.",
   "plan": [
     {
       "step": 1,
-      "skill": "place",
+      "skill": "detach_object",
       "args": {}
     },
     {

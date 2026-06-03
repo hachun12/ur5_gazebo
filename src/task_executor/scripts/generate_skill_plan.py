@@ -35,6 +35,10 @@ DEFAULT_POLICY = {
         "If task_state says an object is already attached and the user asks to move, place, or stack that held object, continue from the held-object state instead of planning a new pick.",
         "If task_state says no object is attached and the task requires moving an object, include the full pick sequence first.",
         "Include assistant_message for the user. It should be a short visible interaction message explaining the plan, asking for clarification, or reporting why the task cannot be performed. Do not include hidden chain-of-thought; summarize only user-facing reasoning.",
+        "Write assistant_message in Traditional Chinese. Keep skill ids, object ids, region ids, and JSON field names unchanged.",
+        "If the user asks for scene information, object information, robot/task state, available skills, capabilities, or asks a clarification question instead of requesting an action, answer from world_state, task_state, and skill_registry with assistant_message and return an empty plan array.",
+        "For information-query responses, do not invent missing facts. If the requested information is not present in world_state or task_state, say that it is currently unknown and return plan: [].",
+        "Non-object robot motion tasks are allowed when they can be expressed with available motion skills. Examples include waving, moving to ready, moving the TCP to a safe pose, or making short relative TCP motions.",
         "Use only skills listed in skill_registry.",
         "Use only primitive skills. Task concepts such as pick, place, and stack must be expanded into primitive steps.",
         "Do not invent object names, region names, ROS topics, or skill names.",
@@ -42,7 +46,10 @@ DEFAULT_POLICY = {
         "Use consecutive integer step numbers starting at 1.",
     ],
     "composition_principles": [
-        "First infer the task intent and decompose it into manipulation phases such as observe, approach, contact or grasp, interact or transport, release, retreat, and verify when useful.",
+        "First classify the user intent as either an information query or an executable robot motion task.",
+        "For information queries, do not create motion, gripper, attach, detach, or verification steps. Return plan: [] and answer concisely in assistant_message.",
+        "First infer the task intent and decompose it into appropriate robot phases. For object manipulation, use phases such as observe, approach, contact or grasp, interact or transport, release, retreat, and verify when useful.",
+        "For non-object motion or gesture tasks, compose safe movement phases from move and move_cartesian_path. Do not require an object, grasp, attach, detach, or verify step unless the user task actually needs one.",
         "Recipes and examples are demonstrations, not the only allowed task compositions. For tasks not covered by examples, compose a safe sequence from the available primitive skills.",
         "Use move for longer seeded-IK transit to object, region, ready, or world pose targets. Use move_cartesian_path for short straight TCP segments near objects, placement targets, contact motions, and relative retreats.",
         "Plan conservative intermediate waypoints before contact, grasp, placement, or pushing; avoid jumping directly to a contact pose when an approach pose is needed.",
@@ -76,6 +83,15 @@ DEFAULT_POLICY = {
         "push_stroke_distance": 0.12,
     },
     "examples": {
+        "scene_question": {
+            "intent": "Answer questions about the current scene or robot state without executing motion.",
+            "pattern": (
+                "If the user asks what objects exist, where an object is, whether the gripper "
+                "is holding something, or what skills are available, answer using world_state, "
+                "task_state, and skill_registry in Traditional Chinese assistant_message, and "
+                "return plan: []."
+            ),
+        },
         "pick_place_stack": {
             "intent": "Pick or stack objects by grasping.",
             "pattern": (
@@ -100,6 +116,16 @@ DEFAULT_POLICY = {
                 "the intended contact side, descend with a short Cartesian relative move while "
                 "keeping TCP z >= 0.04, perform a short lateral Cartesian sweep in the requested "
                 "direction, then retreat upward. Do not require a dedicated push skill."
+            ),
+        },
+        "gesture_motion": {
+            "intent": "Perform safe non-object arm or TCP motion such as waving.",
+            "pattern": (
+                "For a gesture like waving, do not refuse just because it is not pick/place/stack. "
+                "Use move(target_type=ready) or a safe move(target_type=pose) as a starting pose, "
+                "then compose a few short move_cartesian_path(target_type=relative) lateral or "
+                "vertical strokes while keeping TCP z >= 0.04, and optionally return to ready. "
+                "Avoid gripper, attach, detach, and verify steps unless specifically requested."
             ),
         },
     },
@@ -313,17 +339,18 @@ def build_prompt(user_command, world_state, task_state, registry, policy, valida
         "world_state": world_state,
         "task_state": task_state,
         "user_command": user_command,
+        "output_instruction": "For information queries, return plan: []. For executable manipulation tasks, return plan steps with consecutive step numbers.",
         "output_schema": {
             "task_id": "short_snake_case_id",
             "user_command": "original user command",
-            "assistant_message": "short user-facing explanation, question, or failure reason",
+            "assistant_message": "簡短的繁體中文說明、問題或無法執行的原因",
             "plan": [{"step": 1, "skill": "observe_scene", "args": {}}],
         },
     }
     if validation_error:
         prompt["previous_output"] = previous_output
         prompt["validation_error"] = validation_error
-        prompt["repair_instruction"] = "Fix the JSON plan so it passes validation. Return only corrected JSON."
+        prompt["repair_instruction"] = "修正 JSON plan 讓它通過驗證。只回傳修正後的 JSON。"
     return json.dumps(prompt, ensure_ascii=False, indent=2)
 
 

@@ -13,13 +13,16 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import yaml
+from ament_index_python.packages import get_package_share_directory
+
 
 HTML = """<!doctype html>
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Robot Task Planner</title>
+  <title>機器人任務規劃器</title>
   <style>
     :root {
       color-scheme: light;
@@ -77,13 +80,22 @@ HTML = """<!doctype html>
       border-radius: 8px;
       padding: 14px;
     }
-    .control-panel, .workspace {
+    .control-panel {
       overflow: auto;
+      min-height: 0;
+    }
+    .control-panel > * {
+      flex-shrink: 0;
+    }
+    .workspace {
+      overflow: auto;
+      min-height: 0;
     }
     .stack {
       display: flex;
       flex-direction: column;
       gap: 12px;
+      min-height: 0;
     }
     .row {
       display: flex;
@@ -170,23 +182,49 @@ HTML = """<!doctype html>
       grid-template-columns: 1fr 1fr;
       gap: 12px;
     }
+    .grid-two > *, .model-grid > *, .voice-grid > * {
+      min-width: 0;
+    }
     .toolbar {
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
       align-items: center;
     }
-    .voice-box {
+    .settings-group {
       border: 1px solid var(--line);
       border-radius: 8px;
-      padding: 10px;
       background: #fbfcfd;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .settings-group summary {
+      min-height: 38px;
+      display: flex;
+      align-items: center;
+      padding: 0 10px;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      user-select: none;
+    }
+    .settings-body {
+      display: grid;
+      gap: 10px;
+      max-height: min(360px, calc(100vh - 220px));
+      overflow: auto;
+      padding: 0 10px 10px;
     }
     .voice-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 120px;
+      grid-template-columns: minmax(0, 1fr) auto;
       gap: 8px;
       align-items: end;
+    }
+    .voice-grid button {
+      min-width: 92px;
+      white-space: nowrap;
     }
     .transcript {
       min-height: 42px;
@@ -364,6 +402,214 @@ HTML = """<!doctype html>
       line-height: 1.35;
       overflow-wrap: anywhere;
     }
+    .flow-workbench {
+      display: grid;
+      grid-template-columns: 190px minmax(360px, 1fr) minmax(260px, 320px);
+      gap: 12px;
+      height: clamp(520px, calc(100vh - 330px), 760px);
+      min-height: 0;
+      overflow: hidden;
+    }
+    .skill-palette, .node-inspector, .flow-panel {
+      min-width: 0;
+      min-height: 0;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfcfd;
+      padding: 10px;
+      overflow: hidden;
+    }
+    .skill-palette {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 8px;
+    }
+    .node-inspector {
+      overflow: auto;
+    }
+    .skill-list {
+      display: grid;
+      gap: 10px;
+      min-height: 0;
+      overflow: auto;
+      padding-right: 4px;
+    }
+    .skill-group {
+      display: grid;
+      gap: 6px;
+    }
+    .skill-group-title {
+      display: inline-flex;
+      align-items: center;
+      width: fit-content;
+      min-height: 22px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: #eef7f6;
+      color: var(--accent-dark);
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+    .skill-chip {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: #fff;
+      padding: 8px 9px;
+      cursor: grab;
+      font-size: 13px;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+    .skill-chip:active { cursor: grabbing; }
+    .flow-panel {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 8px;
+      overflow: hidden;
+    }
+    .flow-hint {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .flow-canvas {
+      position: relative;
+      min-height: 0;
+      height: 100%;
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background:
+        linear-gradient(#eef3f5 1px, transparent 1px),
+        linear-gradient(90deg, #eef3f5 1px, transparent 1px),
+        #fff;
+      background-size: 24px 24px;
+    }
+    .flow-content {
+      position: relative;
+      width: 100%;
+      min-width: 560px;
+      min-height: 760px;
+    }
+    .flow-lines {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      overflow: visible;
+    }
+    .flow-node {
+      position: absolute;
+      width: 210px;
+      min-height: 92px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      padding: 9px;
+      box-shadow: 0 8px 20px rgba(23, 32, 38, 0.08);
+      cursor: grab;
+      user-select: none;
+    }
+    .flow-node.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.15), 0 8px 20px rgba(23, 32, 38, 0.08);
+    }
+    .flow-node.running { background: var(--run-bg); border-color: #9bbcff; }
+    .flow-node.ok { background: var(--ok-bg); border-color: #9bd4af; }
+    .flow-node.failed { background: var(--danger-bg); border-color: #ffb4a8; }
+    .flow-node.dirty { background: var(--warn-bg); border-color: #f6c76f; }
+    .flow-node:active { cursor: grabbing; }
+    .node-step {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .node-skill {
+      font-weight: 800;
+      font-size: 14px;
+      overflow-wrap: anywhere;
+    }
+    .node-args {
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.35;
+      max-height: 34px;
+      overflow: hidden;
+    }
+    .node-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .node-actions button {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+    }
+    .inspector-empty {
+      min-height: 180px;
+      display: grid;
+      place-items: center;
+      color: var(--muted);
+      text-align: center;
+      padding: 14px;
+      border: 1px dashed var(--line);
+      border-radius: 8px;
+      background: #fff;
+    }
+    .inspector-body {
+      display: grid;
+      gap: 10px;
+    }
+    .skill-description, .field-help, .field-note {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .field-note {
+      color: var(--warn);
+    }
+    .field-row {
+      display: grid;
+      gap: 5px;
+    }
+    .field-title {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .field-title b {
+      color: var(--danger);
+      font-weight: 800;
+    }
+    textarea.param-json {
+      min-height: 64px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+    }
+    .examples {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .example-pill {
+      min-height: 24px;
+      height: auto;
+      padding: 2px 7px;
+      font-size: 11px;
+      color: var(--muted);
+    }
     .log-panel {
       position: sticky;
       bottom: 0;
@@ -391,6 +637,7 @@ HTML = """<!doctype html>
         height: auto;
       }
       .grid-two, .model-grid { grid-template-columns: 1fr; }
+      .flow-workbench { grid-template-columns: 1fr; }
       .voice-grid { grid-template-columns: 1fr; }
       .log-panel { position: static; }
     }
@@ -398,95 +645,121 @@ HTML = """<!doctype html>
 </head>
 <body>
   <header>
-    <h1>Robot Task Planner</h1>
-    <div id="status" class="status">idle</div>
+    <h1>機器人任務規劃器</h1>
+    <div id="status" class="status">閒置</div>
   </header>
   <main>
     <section class="stack control-panel">
       <div>
-        <label for="command">Task</label>
+        <label for="command">任務</label>
         <textarea id="command">把藍色方塊疊到綠色方塊上</textarea>
       </div>
-      <div class="voice-box stack">
-        <div class="voice-grid">
-          <div>
-            <label for="sttModel">STT Model</label>
-            <select id="sttModel">
-              <option value="tiny" selected>tiny</option>
-              <option value="base">base</option>
-              <option value="small">small</option>
-              <option value="medium">medium</option>
-            </select>
+      <details class="settings-group" open>
+        <summary>語音轉文字</summary>
+        <div class="settings-body">
+          <div class="voice-grid">
+            <div>
+              <label for="sttModel">語音模型</label>
+              <select id="sttModel">
+                <option value="tiny" selected>tiny</option>
+                <option value="base">base</option>
+                <option value="small">small</option>
+                <option value="medium">medium</option>
+              </select>
+            </div>
+            <button id="recordBtn">錄音</button>
           </div>
-          <button id="recordBtn">Record</button>
+          <div class="toolbar">
+            <button id="stopBtn" disabled>停止</button>
+            <button id="useTranscriptBtn">套用文字</button>
+          </div>
+          <div id="transcript" class="transcript"></div>
         </div>
-        <div class="toolbar">
-          <button id="stopBtn" disabled>Stop</button>
-          <button id="useTranscriptBtn">Use Text</button>
+      </details>
+      <details class="settings-group" open>
+        <summary>LLM 規劃器</summary>
+        <div class="settings-body">
+          <div class="model-grid">
+            <div>
+              <label for="provider">服務來源</label>
+              <select id="provider">
+                <option value="ollama" selected>Ollama</option>
+                <option value="openai">OpenAI API</option>
+              </select>
+            </div>
+            <div>
+              <label for="modelPreset">模型預設</label>
+              <select id="modelPreset"></select>
+            </div>
+            <div>
+              <label for="model">自訂模型</label>
+              <input id="model" placeholder="模型 tag 或 API model">
+            </div>
+            <div>
+              <label for="planTimeout">規劃逾時（秒）</label>
+              <input id="planTimeout" type="number" min="30" max="7200" step="30" value="1200">
+            </div>
+            <div>
+              <label for="numPredict">最大輸出 token</label>
+              <input id="numPredict" type="number" min="512" max="32768" step="512" value="4096">
+            </div>
+          </div>
         </div>
-        <div id="transcript" class="transcript"></div>
-      </div>
-      <div class="model-grid">
-        <div>
-          <label for="provider">Provider</label>
-          <select id="provider">
-            <option value="ollama" selected>Ollama</option>
-            <option value="openai">OpenAI API</option>
-          </select>
-        </div>
-        <div>
-          <label for="model">Model</label>
-          <input id="model" list="modelList">
-          <datalist id="modelList"></datalist>
-        </div>
-        <div>
-          <label for="planTimeout">Plan Timeout (sec)</label>
-          <input id="planTimeout" type="number" min="30" max="7200" step="30" value="1200">
-        </div>
-        <div>
-          <label for="numPredict">Max Output Tokens</label>
-          <input id="numPredict" type="number" min="512" max="32768" step="512" value="4096">
-        </div>
+      </details>
+      <div class="toolbar">
+        <button id="worldBtn">更新場景</button>
+        <button id="promptBtn">查看提示詞</button>
+        <button id="generateBtn" class="primary">產生計畫</button>
       </div>
       <div class="toolbar">
-        <button id="worldBtn">Refresh World</button>
-        <button id="promptBtn">Prompt</button>
-        <button id="generateBtn" class="primary">Generate Plan</button>
-      </div>
-      <div class="toolbar">
-        <button id="validateBtn">Validate</button>
-        <button id="executeBtn" class="primary">Execute</button>
-        <button id="clearBtn" class="ghost">Clear Log</button>
+        <button id="validateBtn">驗證</button>
+        <button id="executeBtn" class="primary">執行</button>
+        <button id="clearBtn" class="ghost">清除紀錄</button>
       </div>
       <div>
-        <label for="plan">Plan JSON</label>
+        <label for="plan">計畫 JSON</label>
         <textarea id="plan"></textarea>
       </div>
       <div>
-        <label>World State</label>
+        <label>場景狀態</label>
         <pre id="world">{}</pre>
       </div>
     </section>
     <section class="stack workspace">
       <div class="plan-header">
         <div class="plan-title">
-          <h2 id="planName">Generated Plan</h2>
-          <div id="planMeta" class="plan-meta">No plan generated yet</div>
+          <h2 id="planName">產生的計畫</h2>
+          <div id="planMeta" class="plan-meta">尚未產生計畫</div>
         </div>
         <div class="toolbar">
-          <button id="addStepBtn">Add Step</button>
-          <span id="planState" class="badge">idle</span>
+          <button id="addStepBtn">新增步驟</button>
+          <span id="planState" class="badge">閒置</span>
         </div>
       </div>
       <div class="dialog-panel">
-        <label>Assistant</label>
-        <div id="assistantMessage" class="dialog-bubble">Waiting for a plan.</div>
+        <label>助理回覆</label>
+        <div id="assistantMessage" class="dialog-bubble">等待產生計畫。</div>
       </div>
-      <div id="steps" class="step-grid">
-        <div class="empty">Generate a plan to inspect skill order and arguments.</div>
+      <div class="flow-workbench">
+        <aside class="skill-palette">
+          <label>原子技能</label>
+          <div id="skillPalette" class="skill-list"></div>
+        </aside>
+        <div class="flow-panel">
+          <div class="flow-hint">將 skill 拖曳到畫布中。拖曳節點可調整單一路徑的執行順序；選取節點可編輯參數。</div>
+          <div id="flowCanvas" class="flow-canvas">
+            <div id="flowContent" class="flow-content">
+              <svg id="flowLines" class="flow-lines"></svg>
+            </div>
+          </div>
+        </div>
+        <aside class="node-inspector">
+          <label>節點參數</label>
+          <div id="nodeInspector" class="inspector-empty">選取 skill 節點後可編輯參數。</div>
+        </aside>
       </div>
       <div class="log-panel stack">
-        <label>Log</label>
+        <label>紀錄</label>
         <pre id="log"></pre>
       </div>
     </section>
@@ -510,6 +783,12 @@ HTML = """<!doctype html>
     ];
     let currentPlan = null;
     let stepStates = [];
+    let skillRegistry = {};
+    let worldStateCache = {};
+    let selectedStepId = null;
+    let flowPositions = {};
+    let stepIdentityMap = new Map();
+    let draggingNode = null;
     let mediaRecorder = null;
     let audioChunks = [];
     let latestTranscript = "";
@@ -528,18 +807,96 @@ HTML = """<!doctype html>
       $("planState").className = `badge ${kind}`.trim();
     }
 
+    function trStatus(text) {
+      return {
+        idle: "閒置",
+        done: "完成",
+        failed: "失敗",
+        pending: "待執行",
+        running: "執行中",
+        ok: "完成",
+        generated: "已產生",
+        "generate failed": "產生失敗",
+        generating: "產生中",
+        valid: "有效",
+        invalid: "無效",
+        edited: "已編輯",
+        executed: "已執行",
+        "execute failed": "執行失敗",
+        executing: "執行中",
+        "invalid args": "參數無效"
+      }[text] || text;
+    }
+
+    function categoryLabel(category) {
+      return {
+        sensing: "感測",
+        motion: "移動",
+        manipulation: "夾爪",
+        simulation_adapter: "模擬",
+        verification: "驗證",
+        atomic: "技能"
+      }[category] || category;
+    }
+
+    function localizedSkillDescription(skill, fallback="") {
+      return {
+        observe_scene: "讀取目前桌面場景狀態。",
+        move: "使用 IK 與 MoveIt 將 gripper_tcp 移動到物件、區域、姿態或 ready pose。",
+        move_cartesian_path: "沿短距離 Cartesian path 移動 gripper_tcp，適合接近、下探、退離或相對移動。",
+        open_gripper: "打開 Robotiq 2F-85 夾爪。",
+        close_gripper: "關閉 Robotiq 2F-85 夾爪。",
+        attach_object: "在 Gazebo 中將物件附著到 gripper_tcp，模擬已抓取狀態。",
+        detach_object: "在 Gazebo 中解除目前附著的物件。",
+        verify_relation: "從 Gazebo ground-truth pose 驗證物件間的空間關係。"
+      }[skill] || fallback || "無可用說明。";
+    }
+
+    function localizedParamDescription(name, fallback="") {
+      return {
+        target_type: "目標指定方式。",
+        object: "場景中的物件名稱。",
+        region: "桌面上的命名區域。",
+        pose: "世界座標系下的 TCP pose，包含 x、y、z，可選 orientation。",
+        delta: "TCP 相對移動量，單位為公尺。",
+        z_offset: "相對目標物件的垂直高度偏移，單位為公尺。",
+        tcp_z: "世界座標系下的 TCP z 高度，單位為公尺。",
+        position_tolerance: "允許的位置誤差，單位為公尺。",
+        position: "夾爪位置命令，較小通常代表夾得更緊。",
+        relation: "要驗證的空間關係。",
+        object_a: "空間關係中的第一個物件。",
+        object_b: "空間關係中的第二個物件。"
+      }[name] || fallback;
+    }
+
+    function localizedSafetyNote(note) {
+      if (!note) return "";
+      if (note.includes("0.04")) return "安全限制：結果 TCP z 必須 >= 0.04 m。";
+      return note;
+    }
+
     function refreshModels() {
       const provider = $("provider").value;
-      const selected = $("model").value;
-      $("modelList").innerHTML = "";
+      const current = $("model").value;
+      $("modelPreset").innerHTML = "";
       for (const model of modelOptions[provider]) {
         const option = document.createElement("option");
         option.value = model;
-        $("modelList").appendChild(option);
+        option.textContent = model;
+        $("modelPreset").appendChild(option);
       }
-      if (!selected || modelOptions[provider].includes(selected)) {
-        $("model").value = selected || modelOptions[provider][0];
+      if (modelOptions[provider].includes(current)) {
+        $("modelPreset").value = current;
+      } else {
+        $("modelPreset").value = modelOptions[provider][0];
       }
+      if (!current || modelOptions[provider].includes(current)) {
+        $("model").value = $("modelPreset").value;
+      }
+    }
+
+    function selectedModel() {
+      return $("model").value.trim() || $("modelPreset").value;
     }
 
     function planTimeoutSec() {
@@ -555,13 +912,13 @@ HTML = """<!doctype html>
     }
 
     function setBusy(text) {
-      status.textContent = text;
+      status.textContent = trStatus(text);
       status.className = "status";
       allButtons().forEach((button) => button.disabled = true);
     }
 
     function setDone(text, error=false) {
-      status.textContent = text;
+      status.textContent = trStatus(text);
       status.className = error ? "status error" : "status";
       allButtons().forEach((button) => button.disabled = false);
     }
@@ -590,6 +947,118 @@ HTML = """<!doctype html>
         const isSelected = skill === selected ? " selected" : "";
         return `<option value="${escapeHTML(skill)}"${isSelected}>${escapeHTML(skill)}</option>`;
       }).join("");
+    }
+
+    function stepId(step) {
+      if (!step) return "";
+      if (!Object.prototype.hasOwnProperty.call(step, "_ui_id")) {
+        const randomId = window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : Math.random().toString(16).slice(2);
+        Object.defineProperty(step, "_ui_id", {
+          value: `node-${randomId}`,
+          enumerable: false,
+          writable: true
+        });
+      }
+      return step._ui_id;
+    }
+
+    function stepSignature(step, index=null) {
+      return JSON.stringify({
+        index,
+        skill: step?.skill || "",
+        args: step?.args || {}
+      });
+    }
+
+    function rebuildStepIdentityMap(plan=currentPlan) {
+      stepIdentityMap = new Map();
+      planSteps(plan).forEach((step, index) => {
+        stepIdentityMap.set(stepSignature(step, index), stepId(step));
+      });
+    }
+
+    function preserveStepIds(nextPlan, previousPlan=currentPlan) {
+      const previousBySignature = new Map();
+      planSteps(previousPlan).forEach((step, index) => {
+        previousBySignature.set(stepSignature(step, index), stepId(step));
+      });
+      planSteps(nextPlan).forEach((step, index) => {
+        const existingId = step._ui_id || previousBySignature.get(stepSignature(step, index)) || stepIdentityMap.get(stepSignature(step, index));
+        if (!existingId) return;
+        Object.defineProperty(step, "_ui_id", {
+          value: existingId,
+          enumerable: false,
+          writable: true
+        });
+      });
+    }
+
+    function ensureStepIds(plan) {
+      planSteps(plan).forEach((step, index) => {
+        const id = stepId(step);
+        if (!flowPositions[id]) {
+          flowPositions[id] = defaultNodePosition(index);
+        }
+      });
+    }
+
+    function defaultNodePosition(index) {
+      return {x: 72, y: 42 + index * 136};
+    }
+
+    function exportPlan(plan=currentPlan) {
+      if (!plan) return null;
+      return {
+        task_id: plan.task_id || "manual_plan",
+        user_command: plan.user_command || $("command").value,
+        assistant_message: plan.assistant_message || "手動編輯計畫。",
+        plan: planSteps(plan).map((step, index) => ({
+          step: index + 1,
+          skill: step.skill,
+          args: step.args && typeof step.args === "object" && !Array.isArray(step.args) ? step.args : {}
+        }))
+      };
+    }
+
+    function argsSummary(args) {
+      const entries = Object.entries(args || {});
+      if (entries.length === 0) return "無參數";
+      return entries.slice(0, 3).map(([key, value]) => {
+        const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+        return `${key}: ${text}`;
+      }).join(" | ");
+    }
+
+    function skillDescription(skillId) {
+      return localizedSkillDescription(skillId, skillRegistry[skillId]?.description);
+    }
+
+    function worldObjectNames() {
+      const objects = worldStateCache.objects || {};
+      const names = Array.isArray(objects) ? objects : Object.keys(objects);
+      return names.length ? names : ["blue_block", "red_block", "green_block"];
+    }
+
+    function defaultArgsForSkill(skillId) {
+      const schema = skillRegistry[skillId] || {};
+      const params = schema.parameters || {};
+      const args = {};
+      for (const [name, spec] of Object.entries(params)) {
+        if (!spec.required && name !== "position") continue;
+        if (spec.default !== undefined) {
+          args[name] = spec.default;
+        } else if (spec.enum && spec.enum.length) {
+          args[name] = spec.enum[0];
+        } else if (spec.type === "number") {
+          args[name] = name === "position" ? 0.3 : 0;
+        } else if (spec.type === "object") {
+          args[name] = {};
+        } else {
+          args[name] = "";
+        }
+      }
+      if (skillId === "close_gripper" && args.position === undefined) args.position = 0.3;
+      return args;
     }
 
     async function api(path, body=null, allowError=false) {
@@ -627,7 +1096,7 @@ HTML = """<!doctype html>
         await fn();
         setDone("done");
       } catch (err) {
-        appendLog("failed", err);
+        appendLog("失敗", err);
         setDone("failed", true);
       }
     }
@@ -647,20 +1116,31 @@ HTML = """<!doctype html>
 
     function statusText(state) {
       return {
-        pending: "pending",
-        running: "running",
-        ok: "ok",
-        failed: "failed"
+        pending: "待執行",
+        running: "執行中",
+        ok: "完成",
+        failed: "失敗"
       }[state] || state;
     }
 
     function normalizePlanSteps(plan) {
       if (!plan || !Array.isArray(plan.plan)) return plan;
-      plan.plan = plan.plan.map((step, index) => ({
-        ...step,
-        step: index + 1,
-        args: step.args && typeof step.args === "object" && !Array.isArray(step.args) ? step.args : {}
-      }));
+      plan.plan = plan.plan.map((step, index) => {
+        const uiId = step._ui_id;
+        const normalized = {
+          ...step,
+          step: index + 1,
+          args: step.args && typeof step.args === "object" && !Array.isArray(step.args) ? step.args : {}
+        };
+        if (uiId) {
+          Object.defineProperty(normalized, "_ui_id", {
+            value: uiId,
+            enumerable: false,
+            writable: true
+          });
+        }
+        return normalized;
+      });
       return plan;
     }
 
@@ -670,7 +1150,7 @@ HTML = """<!doctype html>
       currentPlan = {
         task_id: "manual_plan",
         user_command: command,
-        assistant_message: "Manual plan editing.",
+        assistant_message: "手動編輯計畫。",
         plan: []
       };
       return currentPlan;
@@ -679,206 +1159,548 @@ HTML = """<!doctype html>
     function syncPlanText(plan=currentPlan) {
       if (!plan) return;
       normalizePlanSteps(plan);
-      $("plan").value = pretty(plan);
-      $("planName").textContent = plan.task_id || "Generated Plan";
-      $("planMeta").textContent = `${planSteps(plan).length} skill step(s) | ${plan.user_command || $("command").value}`;
-      $("assistantMessage").textContent = plan.assistant_message || "No assistant message provided.";
+      ensureStepIds(plan);
+      rebuildStepIdentityMap(plan);
+      $("plan").value = pretty(exportPlan(plan));
+      $("planName").textContent = plan.task_id || "產生的計畫";
+      $("planMeta").textContent = `${planSteps(plan).length} 個 skill 步驟 | ${plan.user_command || $("command").value}`;
+      $("assistantMessage").textContent = plan.assistant_message || "尚無助理回覆。";
     }
 
     function markPlanEdited() {
-      setPlanBadge("edited", "running");
+      setPlanBadge("已編輯", "running");
       stepStates = initializeStepStates(currentPlan);
     }
 
     function setStepValidation(index, message) {
-      const card = $("steps").querySelector(`[data-step-index="${index}"]`);
-      if (!card) return;
-      card.classList.toggle("invalid", Boolean(message));
-      const error = card.querySelector(".step-error");
-      if (error) error.textContent = message || "";
+      setPlanBadge(message ? "參數無效" : "已編輯", message ? "failed" : "running");
     }
 
     function renderPlan(plan, states=null) {
+      preserveStepIds(plan, currentPlan);
       currentPlan = normalizePlanSteps(plan);
       stepStates = states || initializeStepStates(plan);
       syncPlanText(currentPlan);
+      renderFlow();
+      renderInspector();
+    }
+
+    function renderFlow() {
       const stateByStep = new Map(stepStates.map((item) => [item.step, item]));
-      $("steps").innerHTML = "";
-      for (const step of planSteps(plan)) {
-        const index = step.step - 1;
+      const content = $("flowContent");
+      content.querySelectorAll(".flow-node, .empty").forEach((node) => node.remove());
+      $("flowLines").innerHTML = "";
+      const steps = planSteps(currentPlan);
+      steps.forEach((step, index) => {
+        const id = stepId(step);
+        const pos = flowPositions[id] || defaultNodePosition(index);
+        flowPositions[id] = pos;
         const state = stateByStep.get(step.step) || {state: "pending", message: ""};
-        const card = document.createElement("article");
-        card.className = `step-card ${state.state || "pending"}`;
-        card.dataset.stepIndex = String(index);
-        card.innerHTML = `
-          <div class="step-top">
-            <div class="step-name">Step ${escapeHTML(step.step)}</div>
-            <div class="step-controls">
-              <button class="icon-btn" data-action="up" data-index="${index}" title="Move up" aria-label="Move step up">↑</button>
-              <button class="icon-btn" data-action="down" data-index="${index}" title="Move down" aria-label="Move step down">↓</button>
-              <button class="icon-btn danger" data-action="delete" data-index="${index}" title="Delete" aria-label="Delete step">×</button>
+        const node = document.createElement("article");
+        node.className = `flow-node ${state.state || "pending"} ${id === selectedStepId ? "selected" : ""}`;
+        node.dataset.stepId = id;
+        node.style.left = `${pos.x}px`;
+        node.style.top = `${pos.y}px`;
+        node.innerHTML = `
+          <div class="node-step">
+            <span>Step ${escapeHTML(step.step)}</span>
               <span class="badge ${state.state || "pending"}">${statusText(state.state || "pending")}</span>
-            </div>
           </div>
-          <div class="step-fields">
-            <div>
-              <label class="step-field-label" for="skill-${index}">Skill</label>
-              <select id="skill-${index}" class="skill-input" data-field="skill" data-index="${index}">
-                ${renderSkillOptions(step.skill || "")}
-              </select>
-            </div>
-            <div>
-              <label class="step-field-label" for="args-${index}">Args JSON</label>
-              <textarea id="args-${index}" class="args-input" data-field="args" data-index="${index}">${escapeHTML(pretty(step.args || {}))}</textarea>
-            </div>
+          <div class="node-skill">${escapeHTML(step.skill || "unknown_skill")}</div>
+          <div class="node-args">${escapeHTML(argsSummary(step.args || {}))}</div>
+          <div class="node-actions">
+            <button data-action="up" data-step-id="${id}" title="提前一步" aria-label="提前一步">↑</button>
+            <button data-action="down" data-step-id="${id}" title="延後一步" aria-label="延後一步">↓</button>
+            <button class="danger" data-action="delete" data-step-id="${id}" title="刪除" aria-label="刪除步驟">×</button>
           </div>
-          <div class="step-error">${state.message ? escapeHTML(state.message) : ""}</div>
         `;
-        $("steps").appendChild(card);
+        content.appendChild(node);
+      });
+      resizeFlowContent();
+      if (steps.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "產生計畫，或將原子技能拖曳到這裡。";
+        content.appendChild(empty);
       }
-      if (planSteps(plan).length === 0) {
-        $("steps").innerHTML = `<div class="empty">Add a skill step or generate a plan.</div>`;
+      requestAnimationFrame(drawFlowLines);
+    }
+
+    function resizeFlowContent() {
+      const content = $("flowContent");
+      const steps = planSteps(currentPlan);
+      let maxX = 560;
+      let maxY = 760;
+      steps.forEach((step, index) => {
+        const id = stepId(step);
+        const pos = flowPositions[id] || defaultNodePosition(index);
+        const node = content.querySelector(`[data-step-id="${id}"]`);
+        const width = node?.offsetWidth || 210;
+        const height = node?.offsetHeight || 100;
+        maxX = Math.max(maxX, pos.x + width + 120);
+        maxY = Math.max(maxY, pos.y + height + 120);
+      });
+      content.style.minWidth = `${maxX}px`;
+      content.style.minHeight = `${maxY}px`;
+    }
+
+    function drawFlowLines() {
+      const svg = $("flowLines");
+      const content = $("flowContent");
+      resizeFlowContent();
+      const width = Math.max(content.scrollWidth, content.offsetWidth, 560);
+      const height = Math.max(content.scrollHeight, content.offsetHeight, 760);
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      svg.setAttribute("width", width);
+      svg.setAttribute("height", height);
+      svg.innerHTML = "";
+      const steps = planSteps(currentPlan);
+      for (let i = 0; i < steps.length - 1; i++) {
+        const from = flowPositions[stepId(steps[i])] || defaultNodePosition(i);
+        const to = flowPositions[stepId(steps[i + 1])] || defaultNodePosition(i + 1);
+        const fromNode = content.querySelector(`[data-step-id="${stepId(steps[i])}"]`);
+        const toNode = content.querySelector(`[data-step-id="${stepId(steps[i + 1])}"]`);
+        const fromWidth = fromNode?.offsetWidth || 210;
+        const fromHeight = fromNode?.offsetHeight || 100;
+        const toHeight = toNode?.offsetHeight || 100;
+        const x1 = from.x + fromWidth;
+        const y1 = from.y + fromHeight / 2;
+        const x2 = to.x;
+        const y2 = to.y + toHeight / 2;
+        const gap = Math.abs(x2 - x1);
+        const mid = x2 >= x1 ? x1 + Math.max(40, gap / 2) : Math.max(x1, x2) + 80;
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", `M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", "#8aa4ad");
+        path.setAttribute("stroke-width", "2");
+        svg.appendChild(path);
       }
+    }
+
+    function renderInspector() {
+      const inspector = $("nodeInspector");
+      const step = selectedStep();
+      if (!step) {
+        inspector.className = "inspector-empty";
+        inspector.textContent = "選取 skill 節點後可編輯參數。";
+        return;
+      }
+      const schema = skillRegistry[step.skill] || {};
+      inspector.className = "inspector-body";
+      inspector.innerHTML = `
+        <div>
+          <label for="inspectorSkill">Skill 類型</label>
+          <select id="inspectorSkill" data-inspector-field="skill">
+            ${renderSkillOptions(step.skill || "")}
+          </select>
+        </div>
+        <div class="skill-description">${escapeHTML(localizedSkillDescription(step.skill, schema.description))}</div>
+        <div id="paramFields" class="inspector-body"></div>
+        <div>
+          <label for="rawArgs">原始參數 JSON</label>
+          <textarea id="rawArgs" class="param-json" data-inspector-field="rawArgs">${escapeHTML(pretty(step.args || {}))}</textarea>
+          <div class="field-help">進階編輯器。有效修改後，表單欄位與 JSON 會保持同步。</div>
+        </div>
+      `;
+      renderParamFields(step, schema.parameters || {});
+    }
+
+    function selectedStep() {
+      return planSteps(currentPlan).find((step) => stepId(step) === selectedStepId) || null;
+    }
+
+    function renderParamFields(step, params) {
+      const container = $("paramFields");
+      if (!container) return;
+      container.innerHTML = "";
+      const names = Object.keys(params);
+      if (names.length === 0) {
+        container.innerHTML = `<div class="inspector-empty">這個 skill 沒有參數。</div>`;
+        return;
+      }
+      for (const name of names) {
+        const spec = params[name] || {};
+        const value = step.args ? step.args[name] : undefined;
+        const row = document.createElement("div");
+        row.className = "field-row";
+        row.innerHTML = `
+          <div class="field-title">
+            <span>${escapeHTML(name)} ${spec.required ? "<b>*</b>" : ""}</span>
+            <span>${escapeHTML(spec.type || "value")}</span>
+          </div>
+          ${renderParamInput(name, spec, value)}
+          ${localizedParamDescription(name, spec.description) ? `<div class="field-help">${escapeHTML(localizedParamDescription(name, spec.description))}</div>` : ""}
+          ${localizedSafetyNote(spec.safety_note) ? `<div class="field-note">${escapeHTML(localizedSafetyNote(spec.safety_note))}</div>` : ""}
+          ${renderExamples(name, spec)}
+        `;
+        container.appendChild(row);
+      }
+    }
+
+    function renderParamInput(name, spec, value) {
+      const encoded = escapeHTML(value === undefined ? "" : (typeof value === "object" ? pretty(value) : value));
+      const required = spec.required ? " data-required='true'" : "";
+      const widget = spec.ui?.widget || (spec.enum ? "select" : spec.type);
+      if (widget === "select") {
+        const options = spec.enum || (spec.ui?.source === "world_state.objects" ? worldObjectNames() : []);
+        return `<select data-param="${escapeHTML(name)}"${required}>
+          <option value=""></option>
+          ${options.map((option) => `<option value="${escapeHTML(option)}"${option === value ? " selected" : ""}>${escapeHTML(option)}</option>`).join("")}
+        </select>`;
+      }
+      if (spec.ui?.source === "world_state.objects") {
+        const listId = `objects-${name}`;
+        return `<input list="${escapeHTML(listId)}" data-param="${escapeHTML(name)}" value="${encoded}"${required}>
+          <datalist id="${escapeHTML(listId)}">${worldObjectNames().map((option) => `<option value="${escapeHTML(option)}"></option>`).join("")}</datalist>`;
+      }
+      if (spec.type === "number") {
+        const step = spec.ui?.step || 0.01;
+        return `<input type="number" step="${escapeHTML(step)}" data-param="${escapeHTML(name)}" value="${encoded}"${required}>`;
+      }
+      if (spec.type === "object") {
+        return `<textarea class="param-json" data-param="${escapeHTML(name)}"${required}>${encoded}</textarea>`;
+      }
+      return `<input data-param="${escapeHTML(name)}" value="${encoded}"${required}>`;
+    }
+
+    function renderExamples(name, spec) {
+      const examples = spec.examples || [];
+      if (!examples.length) return "";
+      return `<div class="examples">${examples.map((example) => {
+        const text = typeof example === "object" ? JSON.stringify(example) : String(example);
+        return `<button class="example-pill" data-example-param="${escapeHTML(name)}" data-example-value="${escapeHTML(text)}">${escapeHTML(text)}</button>`;
+      }).join("")}</div>`;
+    }
+
+    function parseParamValue(input, spec) {
+      const value = input.value;
+      if (value === "" && !input.dataset.required) return undefined;
+      if (spec.type === "number") {
+        const number = Number.parseFloat(value);
+        if (!Number.isFinite(number)) throw new Error(`${input.dataset.param} 必須是數字`);
+        return number;
+      }
+      if (spec.type === "object") {
+        const parsed = JSON.parse(value || "{}");
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error(`${input.dataset.param} 必須是 JSON object`);
+        }
+        return parsed;
+      }
+      return value;
+    }
+
+    function updateSelectedStep(mutator) {
+      const step = selectedStep();
+      if (!step) return;
+      mutator(step);
+      normalizePlanSteps(currentPlan);
+      syncPlanText(currentPlan);
+      markPlanEdited();
+      renderFlow();
+      renderInspector();
     }
 
     function parsePlanFromText() {
-      const invalidEditor = $("steps").querySelector(".step-card.invalid");
-      if (invalidEditor) {
-        throw {error: "fix invalid skill args before validating or executing"};
-      }
-      const plan = JSON.parse($("plan").value);
-      renderPlan(normalizePlanSteps(plan));
-      return plan;
+      const plan = normalizePlanSteps(JSON.parse($("plan").value));
+      renderPlan(plan);
+      return exportPlan(plan);
     }
 
-    $("steps").addEventListener("click", (event) => {
-      const button = event.target.closest("button[data-action]");
-      if (!button || !currentPlan) return;
-      const index = Number(button.dataset.index);
-      const steps = planSteps(currentPlan);
-      if (!Number.isInteger(index) || index < 0 || index >= steps.length) return;
-
-      if (button.dataset.action === "delete") {
-        steps.splice(index, 1);
-      } else if (button.dataset.action === "up" && index > 0) {
-        [steps[index - 1], steps[index]] = [steps[index], steps[index - 1]];
-      } else if (button.dataset.action === "down" && index < steps.length - 1) {
-        [steps[index], steps[index + 1]] = [steps[index + 1], steps[index]];
-      }
-      normalizePlanSteps(currentPlan);
-      markPlanEdited();
-      renderPlan(currentPlan, stepStates);
-    });
-
-    $("steps").addEventListener("input", (event) => {
-      const target = event.target;
-      if (!target.dataset || !target.dataset.field) return;
+    function addSkillStep(skillId, pos=null) {
       const plan = ensurePlan();
-      const index = Number(target.dataset.index);
-      const step = planSteps(plan)[index];
-      if (!step) return;
-
-      if (target.dataset.field === "skill") {
-        step.skill = target.value.trim();
-        setStepValidation(index, "");
-      } else if (target.dataset.field === "args") {
-        try {
-          const args = JSON.parse(target.value || "{}");
-          if (!args || typeof args !== "object" || Array.isArray(args)) {
-            throw new Error("args must be a JSON object");
-          }
-          step.args = args;
-          setStepValidation(index, "");
-        } catch (err) {
-          setStepValidation(index, err.message);
-          setPlanBadge("invalid args", "failed");
-          return;
-        }
-      }
-      normalizePlanSteps(plan);
-      syncPlanText(plan);
-      markPlanEdited();
-    });
-
-    $("addStepBtn").onclick = () => {
-      const plan = ensurePlan();
-      plan.plan.push({
+      const step = {
         step: plan.plan.length + 1,
-        skill: "observe_scene",
-        args: {}
-      });
+        skill: skillId,
+        args: defaultArgsForSkill(skillId)
+      };
+      plan.plan.push(step);
+      const id = stepId(step);
+      flowPositions[id] = pos || defaultNodePosition(plan.plan.length - 1);
+      selectedStepId = id;
       normalizePlanSteps(plan);
       markPlanEdited();
       renderPlan(plan, stepStates);
-    };
+    }
 
-    $("worldBtn").onclick = () => run("reading world", async () => {
+    function reorderPlanByPosition() {
+      if (!currentPlan) return;
+      currentPlan.plan.sort((a, b) => {
+        const pa = flowPositions[stepId(a)] || {x: 0, y: 0};
+        const pb = flowPositions[stepId(b)] || {x: 0, y: 0};
+        return pa.y === pb.y ? pa.x - pb.x : pa.y - pb.y;
+      });
+      normalizePlanSteps(currentPlan);
+      syncPlanText(currentPlan);
+      markPlanEdited();
+      renderFlow();
+      renderInspector();
+    }
+
+    function moveStepById(id, direction) {
+      const steps = planSteps(currentPlan);
+      const index = steps.findIndex((step) => stepId(step) === id);
+      if (index < 0) return;
+      const next = index + direction;
+      if (next < 0 || next >= steps.length) return;
+      [steps[index], steps[next]] = [steps[next], steps[index]];
+      normalizePlanSteps(currentPlan);
+      markPlanEdited();
+      renderPlan(currentPlan, stepStates);
+    }
+
+    function deleteStepById(id) {
+      const steps = planSteps(currentPlan);
+      const index = steps.findIndex((step) => stepId(step) === id);
+      if (index < 0) return;
+      steps.splice(index, 1);
+      delete flowPositions[id];
+      if (selectedStepId === id) selectedStepId = steps[0] ? stepId(steps[0]) : null;
+      normalizePlanSteps(currentPlan);
+      markPlanEdited();
+      renderPlan(currentPlan, stepStates);
+    }
+
+    function renderPalette() {
+      const grouped = new Map();
+      for (const skill of availableSkills) {
+        const schema = skillRegistry[skill] || {};
+        const category = schema.category || "atomic";
+        if (!grouped.has(category)) grouped.set(category, []);
+        grouped.get(category).push({skill, schema});
+      }
+      $("skillPalette").innerHTML = Array.from(grouped.entries()).map(([category, items]) => `
+        <div class="skill-group">
+          <div class="skill-group-title">${escapeHTML(categoryLabel(category))}</div>
+          ${items.map(({skill, schema}) => `
+            <div class="skill-chip" draggable="true" data-skill="${escapeHTML(skill)}" title="${escapeHTML(localizedSkillDescription(skill, schema.description))}">
+              ${escapeHTML(skill)}
+            </div>
+          `).join("")}
+        </div>
+      `).join("");
+    }
+
+    async function loadSkillRegistry() {
+      try {
+        const data = await api("/api/skill_registry");
+        skillRegistry = data.skills || {};
+      } catch (err) {
+        appendLog("skill registry 無法載入", err);
+        skillRegistry = {};
+      }
+      renderPalette();
+      renderInspector();
+    }
+
+    $("flowContent").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-action]");
+      if (button) {
+        const id = button.dataset.stepId;
+        if (button.dataset.action === "delete") deleteStepById(id);
+        if (button.dataset.action === "up") moveStepById(id, -1);
+        if (button.dataset.action === "down") moveStepById(id, 1);
+        return;
+      }
+      const node = event.target.closest(".flow-node");
+      if (!node) return;
+      selectedStepId = node.dataset.stepId;
+      renderFlow();
+      renderInspector();
+    });
+
+    $("flowContent").addEventListener("pointerdown", (event) => {
+      const node = event.target.closest(".flow-node");
+      if (!node || event.target.closest("button")) return;
+      event.preventDefault();
+      const id = node.dataset.stepId;
+      const pos = flowPositions[id] || {x: 0, y: 0};
+      draggingNode = {
+        id,
+        startX: event.clientX,
+        startY: event.clientY,
+        x: pos.x,
+        y: pos.y
+      };
+      selectedStepId = id;
+      renderInspector();
+      renderFlow();
+    });
+
+    document.addEventListener("pointermove", (event) => {
+      if (!draggingNode) return;
+      event.preventDefault();
+      const x = Math.max(10, draggingNode.x + event.clientX - draggingNode.startX);
+      const y = Math.max(10, draggingNode.y + event.clientY - draggingNode.startY);
+      flowPositions[draggingNode.id] = {x, y};
+      const node = $("flowContent").querySelector(`[data-step-id="${draggingNode.id}"]`);
+      if (node) {
+        node.style.left = `${x}px`;
+        node.style.top = `${y}px`;
+      }
+      drawFlowLines();
+    });
+
+    document.addEventListener("pointerup", () => {
+      if (!draggingNode) return;
+      draggingNode = null;
+      reorderPlanByPosition();
+    });
+
+    $("skillPalette").addEventListener("dragstart", (event) => {
+      const chip = event.target.closest("[data-skill]");
+      if (!chip) return;
+      event.dataTransfer.setData("text/plain", chip.dataset.skill);
+    });
+
+    $("flowCanvas").addEventListener("dragover", (event) => event.preventDefault());
+
+    $("flowCanvas").addEventListener("drop", (event) => {
+      event.preventDefault();
+      const skill = event.dataTransfer.getData("text/plain");
+      if (!skill) return;
+      const rect = $("flowContent").getBoundingClientRect();
+      addSkillStep(skill, {
+        x: Math.max(10, event.clientX - rect.left),
+        y: Math.max(10, event.clientY - rect.top)
+      });
+    });
+
+    $("nodeInspector").addEventListener("input", (event) => {
+      const target = event.target;
+      if (target.dataset.inspectorField === "rawArgs") {
+        try {
+          const args = JSON.parse(target.value || "{}");
+          if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("args 必須是 JSON object");
+          const step = selectedStep();
+          if (!step) return;
+          step.args = args;
+          normalizePlanSteps(currentPlan);
+          syncPlanText(currentPlan);
+          markPlanEdited();
+          renderFlow();
+        } catch (err) {
+          setPlanBadge(`參數無效：${err.message}`, "failed");
+        }
+        return;
+      }
+      if (!target.dataset.param) return;
+      const step = selectedStep();
+      if (!step) return;
+      const spec = skillRegistry[step.skill]?.parameters?.[target.dataset.param] || {};
+      try {
+        const value = parseParamValue(target, spec);
+        if (!step.args || typeof step.args !== "object") step.args = {};
+        if (value === undefined) delete step.args[target.dataset.param];
+        else step.args[target.dataset.param] = value;
+        normalizePlanSteps(currentPlan);
+        syncPlanText(currentPlan);
+        markPlanEdited();
+        renderFlow();
+      } catch (err) {
+        setPlanBadge(`${target.dataset.param} 無效：${err.message}`, "failed");
+      }
+    });
+
+    $("nodeInspector").addEventListener("change", (event) => {
+      const target = event.target;
+      if (target.dataset.inspectorField === "skill") {
+        updateSelectedStep((step) => {
+          step.skill = target.value;
+          step.args = defaultArgsForSkill(target.value);
+        });
+      }
+    });
+
+    $("nodeInspector").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-example-param]");
+      if (!button) return;
+      const param = button.dataset.exampleParam;
+      const step = selectedStep();
+      if (!step) return;
+      const spec = skillRegistry[step.skill]?.parameters?.[param] || {};
+      const valueText = button.dataset.exampleValue;
+      let value = valueText;
+      if (spec.type === "number") value = Number.parseFloat(valueText);
+      if (spec.type === "object") value = JSON.parse(valueText);
+      updateSelectedStep((selected) => {
+        selected.args = selected.args || {};
+        selected.args[param] = value;
+      });
+    });
+
+    $("addStepBtn").onclick = () => addSkillStep("observe_scene");
+
+    $("worldBtn").onclick = () => run("讀取場景中", async () => {
       const data = await api("/api/world_state");
+      worldStateCache = data.world_state || {};
       $("world").textContent = pretty(data.world_state);
-      appendLog("world state updated", data.stderr || data.world_state);
+      appendLog("場景狀態已更新", data.stderr || data.world_state);
+      renderInspector();
     });
 
-    $("promptBtn").onclick = () => run("building prompt", async () => {
-      const data = await api("/api/prompt", {command: $("command").value, provider: $("provider").value, model: $("model").value});
-      appendLog("prompt", data.prompt);
+    $("promptBtn").onclick = () => run("建立提示詞中", async () => {
+      const data = await api("/api/prompt", {command: $("command").value, provider: $("provider").value, model: selectedModel()});
+      appendLog("提示詞", data.prompt);
     });
 
-    $("generateBtn").onclick = () => run("generating plan", async () => {
-      setPlanBadge("generating", "running");
-      $("assistantMessage").textContent = "Generating a plan...";
+    $("generateBtn").onclick = () => run("產生計畫中", async () => {
+      setPlanBadge("產生中", "running");
+      $("assistantMessage").textContent = "正在產生計畫...";
       const start = await api("/api/generate_plan_async", {
         command: $("command").value,
         provider: $("provider").value,
-        model: $("model").value,
+        model: selectedModel(),
         timeout_sec: planTimeoutSec(),
         num_predict: numPredict()
       });
       let lastLogLength = 0;
       while (true) {
         const job = await api(`/api/generation/${start.job_id}`, null, true);
-        status.textContent = job.progress || "generating plan";
+        status.textContent = job.progress || "產生計畫中";
         if (job.log && job.log.length > lastLogLength) {
-          appendLog("generation update", job.log.slice(lastLogLength));
+          appendLog("產生進度", job.log.slice(lastLogLength));
           lastLogLength = job.log.length;
         }
         if (job.done) {
-          setPlanBadge(job.returncode === 0 ? "generated" : "generate failed", job.returncode === 0 ? "ok" : "failed");
+          setPlanBadge(job.returncode === 0 ? "已產生" : "產生失敗", job.returncode === 0 ? "ok" : "failed");
           if (job.returncode !== 0 || !job.plan) throw job;
           renderPlan(job.plan, job.step_statuses);
-          appendLog("generated plan", job.stdout || job.plan);
+          appendLog(`已產生計畫（${planSteps(job.plan).length} 個步驟）`, job.stdout || job.plan);
           return;
         }
         await sleep(1000);
       }
     });
 
-    $("validateBtn").onclick = () => run("validating", async () => {
+    $("validateBtn").onclick = () => run("驗證中", async () => {
       const plan = parsePlanFromText();
       const data = await api("/api/validate_plan", {plan}, true);
-      renderPlan(plan, data.step_statuses);
-      setPlanBadge(data.returncode === 0 ? "valid" : "invalid", data.returncode === 0 ? "ok" : "failed");
-      appendLog("validation result", data.stdout || data.stderr || data);
+      renderPlan(currentPlan, data.step_statuses);
+      setPlanBadge(data.returncode === 0 ? "有效" : "無效", data.returncode === 0 ? "ok" : "failed");
+      appendLog("驗證結果", data.stdout || data.stderr || data);
       if (data.returncode !== 0) throw data;
     });
 
-    $("executeBtn").onclick = () => run("executing", async () => {
+    $("executeBtn").onclick = () => run("執行中", async () => {
       const plan = parsePlanFromText();
-      renderPlan(plan, initializeStepStates(plan).map((state, index) => ({
+      renderPlan(currentPlan, initializeStepStates(plan).map((state, index) => ({
         ...state,
         state: index === 0 ? "running" : "pending"
       })));
-      setPlanBadge("executing", "running");
+      setPlanBadge("執行中", "running");
       const start = await api("/api/execute_plan_async", {plan});
       let lastLogLength = 0;
       while (true) {
         const job = await api(`/api/execution/${start.job_id}`, null, true);
-        renderPlan(plan, job.step_statuses);
+        renderPlan(currentPlan, job.step_statuses);
         if (job.log && job.log.length > lastLogLength) {
-          appendLog("execution update", job.log.slice(lastLogLength));
+          appendLog("執行進度", job.log.slice(lastLogLength));
           lastLogLength = job.log.length;
         }
         if (job.done) {
-          setPlanBadge(job.returncode === 0 ? "executed" : "execute failed", job.returncode === 0 ? "ok" : "failed");
+          setPlanBadge(job.returncode === 0 ? "已執行" : "執行失敗", job.returncode === 0 ? "ok" : "failed");
           if (job.returncode !== 0) throw job;
           return;
         }
@@ -904,21 +1726,21 @@ HTML = """<!doctype html>
           $("recordBtn").disabled = false;
           $("stopBtn").disabled = true;
           const blob = new Blob(audioChunks, {type: "audio/webm"});
-          await run("transcribing audio", async () => {
+          await run("語音辨識中", async () => {
             const data = await uploadSTT(blob);
             latestTranscript = data.text || "";
             $("transcript").textContent = latestTranscript;
-            appendLog("stt result", data);
+            appendLog("語音辨識結果", data);
           });
         };
         mediaRecorder.start();
         $("recordBtn").classList.add("recording");
         $("recordBtn").disabled = true;
         $("stopBtn").disabled = false;
-        $("transcript").textContent = "recording...";
-        appendLog("recording started");
+        $("transcript").textContent = "錄音中...";
+        appendLog("開始錄音");
       } catch (err) {
-        appendLog("recording failed", err);
+        appendLog("錄音失敗", err);
         setDone("failed", true);
       }
     };
@@ -932,7 +1754,7 @@ HTML = """<!doctype html>
     $("useTranscriptBtn").onclick = () => {
       if (latestTranscript) {
         $("command").value = latestTranscript;
-        appendLog("transcript copied to task", latestTranscript);
+        appendLog("已將辨識文字套用到任務", latestTranscript);
       }
     };
 
@@ -940,8 +1762,14 @@ HTML = """<!doctype html>
       $("model").value = "";
       refreshModels();
     };
+    $("modelPreset").onchange = () => {
+      $("model").value = $("modelPreset").value;
+    };
     refreshModels();
-    setPlanBadge("idle");
+    renderPalette();
+    renderPlan({task_id: "manual_plan", user_command: $("command").value, assistant_message: "等待產生計畫。", plan: []});
+    loadSkillRegistry();
+    setPlanBadge("閒置");
   </script>
 </body>
 </html>
@@ -962,6 +1790,8 @@ class TaskUIHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             self.send_html(HTML)
+        elif self.path == "/api/skill_registry":
+            self.handle_skill_registry()
         elif self.path == "/api/world_state":
             self.handle_world_state()
         elif self.path.startswith("/api/generation/"):
@@ -1055,6 +1885,82 @@ class TaskUIHandler(BaseHTTPRequestHandler):
             self.send_json({"error": str(exc), **result}, HTTPStatus.BAD_GATEWAY)
             return
         self.send_json({"world_state": world_state, "stderr": result["stderr"]})
+
+    def handle_skill_registry(self):
+        try:
+            registry = self.load_skill_registry()
+        except (OSError, KeyError, yaml.YAMLError) as exc:
+            self.send_json({"error": f"failed to load skill registry: {exc}"}, HTTPStatus.BAD_GATEWAY)
+            return
+        self.send_json({"skills": registry})
+
+    def load_skill_registry(self):
+        share = Path(get_package_share_directory("skill_library"))
+        skills_dir = share / "config" / "skills"
+        registry = {}
+        for skill_path in sorted(skills_dir.glob("*.yaml")):
+            with skill_path.open("r", encoding="utf-8") as stream:
+                skill = yaml.safe_load(stream) or {}
+            skill_id = skill["skill_id"]
+            registry[skill_id] = {
+                "skill_id": skill_id,
+                "description": skill.get("description", ""),
+                "category": skill.get("category", ""),
+                "parameters": self.enrich_parameters(skill_id, skill.get("parameters") or {}),
+                "preconditions": skill.get("preconditions") or [],
+                "effects": skill.get("effects") or [],
+                "failure_modes": skill.get("failure_modes") or [],
+            }
+        return registry
+
+    def enrich_parameters(self, skill_id, parameters):
+        defaults = {
+            "target_type": {"description": "How the target is specified.", "widget": "select"},
+            "object": {"description": "Object name from the observed scene.", "source": "world_state.objects"},
+            "region": {"description": "Named tabletop region.", "widget": "select"},
+            "pose": {"description": "World-frame TCP pose. Include x, y, z and optional orientation fields.", "widget": "object_xyz"},
+            "delta": {"description": "Relative TCP motion in meters.", "widget": "object_xyz"},
+            "z_offset": {"description": "Vertical offset from the target object, in meters.", "step": 0.005, "safety_note": "Keep resulting TCP z >= 0.04 m."},
+            "tcp_z": {"description": "World-frame TCP z height in meters.", "step": 0.005, "safety_note": "Must be >= 0.04 m."},
+            "position_tolerance": {"description": "Allowed position error in meters.", "step": 0.001},
+            "position": {"description": "Gripper command position. Smaller values close more tightly.", "step": 0.01},
+            "relation": {"description": "Spatial relation to verify.", "widget": "select"},
+            "object_a": {"description": "First object in the relation.", "source": "world_state.objects"},
+            "object_b": {"description": "Second object in the relation.", "source": "world_state.objects"},
+        }
+        examples = {
+            "move.z_offset": [0.04, 0.105, 0.16, 0.205],
+            "move.tcp_z": [0.04, 0.09, 0.12],
+            "move_cartesian_path.z_offset": [0.04, 0.105],
+            "move_cartesian_path.delta": [{"x": 0, "y": 0, "z": 0.12}, {"x": 0.12, "y": 0, "z": 0}],
+            "close_gripper.position": [0.3],
+        }
+        enriched = {}
+        for name, spec in parameters.items():
+            item = dict(spec or {})
+            hint = dict(defaults.get(name, {}))
+            item.setdefault("description", hint.pop("description", ""))
+            ui = dict(item.get("ui") or {})
+            for key in ("widget", "source", "step", "safety_note"):
+                if key in hint and key not in item and key not in ui:
+                    if key in ("widget", "source", "step"):
+                        ui[key] = hint[key]
+                    else:
+                        item[key] = hint[key]
+            if "enum" in item:
+                ui.setdefault("widget", "select")
+            if item.get("type") == "number":
+                ui.setdefault("widget", "number")
+                ui.setdefault("step", 0.01)
+            if item.get("type") == "object":
+                ui.setdefault("widget", "object_json")
+            example_key = f"{skill_id}.{name}"
+            if example_key in examples:
+                item.setdefault("examples", examples[example_key])
+            if ui:
+                item["ui"] = ui
+            enriched[name] = item
+        return enriched
 
     def handle_prompt(self):
         body = self.read_body()

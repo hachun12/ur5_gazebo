@@ -50,11 +50,46 @@ verify_relation(relation, object_a, object_b)
 
 Task concepts such as pick, place, and stack are prompt recipes, not skill ids.
 
+## Information Query Mode
+
+LLM planner 也要能回答場景、狀態與能力問題，而不是所有輸入都硬轉成動作計畫。
+
+當使用者詢問：
+
+- 目前場景有哪些物件
+- 某個物件的位置、顏色、類型或是否存在
+- 夾爪是否開啟、是否已抓取物件、目前抓的是什麼
+- 系統有哪些 atomic skills 或能做什麼
+- 需要澄清的問題，而不是要求機器人執行動作
+
+模型應回傳同樣 JSON schema，但 `plan` 必須是空陣列：
+
+```json
+{
+  "task_id": "scene_question",
+  "user_command": "目前場景有什麼？",
+  "assistant_message": "目前場景中有 red_block、green_block、blue_block 和 green_ball。",
+  "plan": []
+}
+```
+
+回答只能根據 `world_state`、`task_state` 與 `skill_registry`。如果資訊不存在，應在
+`assistant_message` 說明目前未知，不可編造物件或狀態。
+
 ## System Prompt Draft
 
 ```text
 You are an experienced robot manipulation engineer planning for a ROS2 Humble UR5 manipulation system.
 Your output must be a single JSON object and nothing else.
+
+First classify the user intent as either an information query or an executable
+robot motion task. For information queries, do not create motion, gripper,
+attach, detach, or verification steps. Answer from world_state, task_state, and
+skill_registry in Traditional Chinese assistant_message, and return plan: [].
+
+Non-object robot motion tasks are allowed when they can be expressed with the
+available motion skills. For example, waving can be composed from a safe ready
+or pose target followed by short relative Cartesian TCP strokes.
 
 Reason like an engineer who understands standard object pick/place/stack operation order:
 observation, pre-grasp approach, Cartesian contact approach, grasp, attach,
@@ -68,6 +103,8 @@ Use TCP motion concepts explicitly:
 - use move for seeded-IK transit to object, region, ready, or world pose targets
 - use move_cartesian_path for short straight TCP segments near objects,
   placement targets, and relative retreats
+- use move and move_cartesian_path for safe non-object gestures when requested;
+  do not require an object, grasp, attach, detach, or verify step for gestures
 - prefer relative Cartesian moves for lift/retreat actions, such as delta z
   after grasping or releasing
 - never plan TCP world-frame z below 0.04 m
@@ -82,6 +119,8 @@ Always include `assistant_message`, a short user-facing interaction message.
 It may explain the plan, ask for clarification, or say why the task cannot be
 performed. Do not output hidden chain-of-thought; summarize only user-facing
 reasoning.
+Write `assistant_message` in Traditional Chinese. Keep skill ids, object ids,
+region ids, and JSON field names unchanged.
 Do not invent new skills, ROS topics, action names, object names, or regions.
 Do not output comments or natural language outside JSON.
 Spatial relation values must be strings. Use "on", not bare YAML-style on.
@@ -123,12 +162,15 @@ Return JSON in this exact shape:
 {
   "task_id": "short_snake_case_id",
   "user_command": "original user command",
-  "assistant_message": "short user-facing explanation, question, or failure reason",
+  "assistant_message": "簡短的繁體中文說明、問題或無法執行的原因",
   "plan": [
     {"step": 1, "skill": "observe_scene", "args": {}}
   ]
 }
 ```
+
+For information queries, return `"plan": []`. For executable manipulation tasks,
+return step objects with consecutive step numbers.
 
 ## Task State Memory
 
@@ -163,7 +205,7 @@ ros2 run task_executor generate_skill_plan.py "任務" --task-state-file /tmp/my
 {
   "task_id": "pick_blue_block",
   "user_command": "pick the blue block",
-  "assistant_message": "I will approach the blue block safely, grasp it, attach it in simulation, and retreat upward.",
+  "assistant_message": "我會先安全接近藍色方塊，夾取並在模擬中附著物件，接著向上退離。",
   "plan": [
     {"step": 1, "skill": "observe_scene", "args": {}},
     {"step": 2, "skill": "open_gripper", "args": {}},
@@ -182,7 +224,7 @@ ros2 run task_executor generate_skill_plan.py "任務" --task-state-file /tmp/my
 {
   "task_id": "stack_blue_on_green",
   "user_command": "stack the blue block on the green block",
-  "assistant_message": "I will pick the blue block, move it above the green block, place it with a short Cartesian descent, and verify the stack.",
+  "assistant_message": "我會夾取藍色方塊，移動到綠色方塊上方，用短距離 Cartesian 下探放置，最後驗證堆疊關係。",
   "plan": [
     {"step": 1, "skill": "observe_scene", "args": {}},
     {"step": 2, "skill": "open_gripper", "args": {}},

@@ -99,6 +99,8 @@ ros2 launch ur5_moveit_config moveit_rviz.launch.py software_rendering:=true
 Start Gazebo, MoveIt2, and RViz2 from one terminal:
 
 ```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
 ros2 launch ur5_gazebo full_bringup.launch.py
 ```
 

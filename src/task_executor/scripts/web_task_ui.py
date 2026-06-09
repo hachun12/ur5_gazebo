@@ -4,6 +4,7 @@ import argparse
 import cgi
 import json
 import os
+import signal
 import subprocess
 import tempfile
 import threading
@@ -654,7 +655,7 @@ HTML = """<!doctype html>
         <label for="command">任務</label>
         <textarea id="command">把藍色方塊疊到綠色方塊上</textarea>
       </div>
-      <details class="settings-group" open>
+      <details class="settings-group">
         <summary>語音轉文字</summary>
         <div class="settings-body">
           <div class="voice-grid">
@@ -676,7 +677,35 @@ HTML = """<!doctype html>
           <div id="transcript" class="transcript"></div>
         </div>
       </details>
-      <details class="settings-group" open>
+      <details class="settings-group">
+        <summary>文字轉語音</summary>
+        <div class="settings-body">
+          <label class="row">
+            <input id="ttsEnabled" type="checkbox" checked style="width: auto;">
+            自動朗讀助理回覆
+          </label>
+          <div>
+            <label for="ttsVoice">發音語音</label>
+            <select id="ttsVoice"></select>
+          </div>
+          <div class="grid-two">
+            <div>
+              <label for="ttsRate">語速</label>
+              <input id="ttsRate" type="range" min="0.6" max="1.4" step="0.05" value="1">
+            </div>
+            <div>
+              <label for="ttsVolume">音量</label>
+              <input id="ttsVolume" type="range" min="0" max="1" step="0.05" value="1">
+            </div>
+          </div>
+          <div class="toolbar">
+            <button id="ttsReplayBtn">重播回覆</button>
+            <button id="ttsStopBtn">停止朗讀</button>
+          </div>
+          <div id="ttsStatus" class="transcript">優先使用 Google 國語（臺灣）。</div>
+        </div>
+      </details>
+      <details class="settings-group">
         <summary>LLM 規劃器</summary>
         <div class="settings-body">
           <div class="model-grid">
@@ -684,7 +713,9 @@ HTML = """<!doctype html>
               <label for="provider">服務來源</label>
               <select id="provider">
                 <option value="ollama" selected>Ollama</option>
+                <option value="remote_ollama">Remote Ollama API</option>
                 <option value="openai">OpenAI API</option>
+                <option value="gemini">Gemini API</option>
               </select>
             </div>
             <div>
@@ -703,6 +734,14 @@ HTML = """<!doctype html>
               <label for="numPredict">最大輸出 token</label>
               <input id="numPredict" type="number" min="512" max="32768" step="512" value="4096">
             </div>
+            <div>
+              <label for="ollamaNumCtx">Ollama context token</label>
+              <input id="ollamaNumCtx" type="number" min="4096" max="65536" step="1024" value="16384">
+            </div>
+            <div>
+              <label for="ollamaUrl">Ollama API URL</label>
+              <input id="ollamaUrl" placeholder="http://192.168.1.50:11434">
+            </div>
           </div>
         </div>
       </details>
@@ -714,6 +753,7 @@ HTML = """<!doctype html>
       <div class="toolbar">
         <button id="validateBtn">驗證</button>
         <button id="executeBtn" class="primary">執行</button>
+        <button id="stopExecutionBtn" class="danger" disabled>停止任務</button>
         <button id="clearBtn" class="ghost">清除紀錄</button>
       </div>
       <div>
@@ -732,7 +772,7 @@ HTML = """<!doctype html>
           <div id="planMeta" class="plan-meta">尚未產生計畫</div>
         </div>
         <div class="toolbar">
-          <button id="addStepBtn">新增步驟</button>
+          <button id="clearCanvasBtn" class="ghost">清除畫布</button>
           <span id="planState" class="badge">閒置</span>
         </div>
       </div>
@@ -769,7 +809,9 @@ HTML = """<!doctype html>
     const status = $("status");
     const modelOptions = {
       ollama: ["qwen3.5:27b-q4_K_M", "gemma4:latest"],
-      openai: ["gpt-5.2", "gpt-5.1", "gpt-4.1"]
+      remote_ollama: ["qwen3.5:27b-q4_K_M", "gemma4:latest"],
+      openai: ["gpt-5.2", "gpt-5.1", "gpt-4.1"],
+      gemini: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
     };
     const availableSkills = [
       "attach_object",
@@ -792,6 +834,10 @@ HTML = """<!doctype html>
     let mediaRecorder = null;
     let audioChunks = [];
     let latestTranscript = "";
+    let ttsVoices = [];
+    let lastSpokenAssistantMessage = "";
+    let currentExecutionJobId = null;
+    let executionStopRequested = false;
 
     function appendLog(title, payload=null) {
       const now = new Date().toLocaleTimeString();
@@ -861,6 +907,8 @@ HTML = """<!doctype html>
         delta: "TCP 相對移動量，單位為公尺。",
         z_offset: "相對目標物件的垂直高度偏移，單位為公尺。",
         tcp_z: "世界座標系下的 TCP z 高度，單位為公尺。",
+        orientation: "TCP 目標姿態。可用 quaternion x/y/z/w 或 qx/qy/qz/qw，也可用 ABC/RPY：a/b/c、roll/pitch/yaw、a_deg/b_deg/c_deg 或 roll_deg/pitch_deg/yaw_deg。",
+        orientation_source: "姿態來源。current 保留目前 TCP 姿態；object 使用目標物件姿態。",
         position_tolerance: "允許的位置誤差，單位為公尺。",
         position: "夾爪位置命令，較小通常代表夾得更緊。",
         relation: "要驗證的空間關係。",
@@ -873,6 +921,95 @@ HTML = """<!doctype html>
       if (!note) return "";
       if (note.includes("0.04")) return "安全限制：結果 TCP z 必須 >= 0.04 m。";
       return note;
+    }
+
+    function ttsSupported() {
+      return "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+    }
+
+    function voiceScore(voice) {
+      const name = voice.name || "";
+      const lang = voice.lang || "";
+      let score = 0;
+      if (name === "Google 國語（臺灣）") score += 100;
+      if (name === "Google 國語（台灣）") score += 95;
+      if (name.includes("Google") && name.includes("國語") && (name.includes("臺灣") || name.includes("台灣"))) score += 90;
+      if (lang.toLowerCase() === "zh-tw") score += 50;
+      if (name.includes("Google") && lang.toLowerCase().startsWith("zh")) score += 20;
+      if (lang.toLowerCase().startsWith("zh")) score += 10;
+      return score;
+    }
+
+    function preferredTTSVoice() {
+      return [...ttsVoices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null;
+    }
+
+    function loadTTSVoices() {
+      if (!ttsSupported()) {
+        $("ttsEnabled").checked = false;
+        $("ttsEnabled").disabled = true;
+        $("ttsVoice").disabled = true;
+        $("ttsReplayBtn").disabled = true;
+        $("ttsStopBtn").disabled = true;
+        $("ttsStatus").textContent = "此瀏覽器不支援 SpeechSynthesis TTS。";
+        return;
+      }
+      const previous = $("ttsVoice").value;
+      ttsVoices = window.speechSynthesis.getVoices();
+      $("ttsVoice").innerHTML = "";
+      for (const voice of ttsVoices) {
+        const option = document.createElement("option");
+        option.value = voice.voiceURI;
+        option.textContent = `${voice.name} (${voice.lang})`;
+        $("ttsVoice").appendChild(option);
+      }
+      const preferred = preferredTTSVoice();
+      if (previous && ttsVoices.some((voice) => voice.voiceURI === previous)) {
+        $("ttsVoice").value = previous;
+      } else if (preferred) {
+        $("ttsVoice").value = preferred.voiceURI;
+      }
+      if (preferred) {
+        $("ttsStatus").textContent = voiceScore(preferred) >= 90
+          ? `已選用 ${preferred.name}。`
+          : `未找到 Google 國語（臺灣），已改用 ${preferred.name}。`;
+      } else {
+        $("ttsStatus").textContent = "尚未載入可用語音。";
+      }
+    }
+
+    function selectedTTSVoice() {
+      const voiceUri = $("ttsVoice").value;
+      return ttsVoices.find((voice) => voice.voiceURI === voiceUri) || preferredTTSVoice();
+    }
+
+    function currentAssistantMessage() {
+      return ($("assistantMessage").textContent || "").trim();
+    }
+
+    function speakAssistantMessage(text, force=false) {
+      const message = (text || "").trim();
+      if (!message || !ttsSupported() || !$("ttsEnabled").checked) return;
+      if (!force && message === lastSpokenAssistantMessage) return;
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(message);
+      const voice = selectedTTSVoice();
+      if (voice) utterance.voice = voice;
+      utterance.lang = voice?.lang || "zh-TW";
+      utterance.rate = Number.parseFloat($("ttsRate").value) || 1;
+      utterance.volume = Number.parseFloat($("ttsVolume").value);
+      utterance.onstart = () => {
+        $("ttsStatus").textContent = `朗讀中：${voice?.name || "瀏覽器預設語音"}`;
+      };
+      utterance.onend = () => {
+        $("ttsStatus").textContent = "朗讀完成。";
+      };
+      utterance.onerror = (event) => {
+        $("ttsStatus").textContent = `朗讀失敗：${event.error || "unknown error"}`;
+        appendLog("TTS 朗讀失敗", event.error || event);
+      };
+      lastSpokenAssistantMessage = message;
+      window.speechSynthesis.speak(utterance);
     }
 
     function refreshModels() {
@@ -893,6 +1030,17 @@ HTML = """<!doctype html>
       if (!current || modelOptions[provider].includes(current)) {
         $("model").value = $("modelPreset").value;
       }
+      refreshProviderFields();
+    }
+
+    function refreshProviderFields() {
+      const provider = $("provider").value;
+      const usesOllama = provider === "ollama" || provider === "remote_ollama";
+      $("ollamaNumCtx").disabled = !usesOllama;
+      $("ollamaUrl").disabled = !usesOllama;
+      $("ollamaUrl").placeholder = provider === "remote_ollama"
+        ? "http://<PC-A-IP>:11434"
+        : "http://localhost:11434 或留空使用預設";
     }
 
     function selectedModel() {
@@ -911,6 +1059,16 @@ HTML = """<!doctype html>
       return Math.min(tokens, 32768);
     }
 
+    function ollamaNumCtx() {
+      const tokens = Number.parseInt($("ollamaNumCtx").value, 10);
+      if (!Number.isFinite(tokens) || tokens < 4096) return 16384;
+      return Math.min(tokens, 65536);
+    }
+
+    function ollamaUrl() {
+      return $("ollamaUrl").value.trim();
+    }
+
     function setBusy(text) {
       status.textContent = trStatus(text);
       status.className = "status";
@@ -921,6 +1079,9 @@ HTML = """<!doctype html>
       status.textContent = trStatus(text);
       status.className = error ? "status error" : "status";
       allButtons().forEach((button) => button.disabled = false);
+      if ($("stopExecutionBtn") && !currentExecutionJobId) {
+        $("stopExecutionBtn").disabled = true;
+      }
     }
 
     function pretty(value) {
@@ -1462,6 +1623,23 @@ HTML = """<!doctype html>
       renderPlan(currentPlan, stepStates);
     }
 
+    function clearCanvas() {
+      const command = $("command").value;
+      flowPositions = {};
+      selectedStepId = null;
+      stepIdentityMap = new Map();
+      currentPlan = {
+        task_id: "manual_plan",
+        user_command: command,
+        assistant_message: "已清除畫布，可從左側原子技能拖曳建立自定義任務。",
+        plan: []
+      };
+      stepStates = [];
+      renderPlan(currentPlan, stepStates);
+      markPlanEdited();
+      appendLog("已清除畫布");
+    }
+
     function renderPalette() {
       const grouped = new Map();
       for (const skill of availableSkills) {
@@ -1630,7 +1808,7 @@ HTML = """<!doctype html>
       });
     });
 
-    $("addStepBtn").onclick = () => addSkillStep("observe_scene");
+    $("clearCanvasBtn").onclick = clearCanvas;
 
     $("worldBtn").onclick = () => run("讀取場景中", async () => {
       const data = await api("/api/world_state");
@@ -1641,7 +1819,12 @@ HTML = """<!doctype html>
     });
 
     $("promptBtn").onclick = () => run("建立提示詞中", async () => {
-      const data = await api("/api/prompt", {command: $("command").value, provider: $("provider").value, model: selectedModel()});
+      const data = await api("/api/prompt", {
+        command: $("command").value,
+        provider: $("provider").value,
+        model: selectedModel(),
+        ollama_url: ollamaUrl()
+      });
       appendLog("提示詞", data.prompt);
     });
 
@@ -1653,7 +1836,9 @@ HTML = """<!doctype html>
         provider: $("provider").value,
         model: selectedModel(),
         timeout_sec: planTimeoutSec(),
-        num_predict: numPredict()
+        num_predict: numPredict(),
+        ollama_num_ctx: ollamaNumCtx(),
+        ollama_url: ollamaUrl()
       });
       let lastLogLength = 0;
       while (true) {
@@ -1667,6 +1852,7 @@ HTML = """<!doctype html>
           setPlanBadge(job.returncode === 0 ? "已產生" : "產生失敗", job.returncode === 0 ? "ok" : "failed");
           if (job.returncode !== 0 || !job.plan) throw job;
           renderPlan(job.plan, job.step_statuses);
+          speakAssistantMessage(job.plan.assistant_message || currentAssistantMessage());
           appendLog(`已產生計畫（${planSteps(job.plan).length} 個步驟）`, job.stdout || job.plan);
           return;
         }
@@ -1691,22 +1877,47 @@ HTML = """<!doctype html>
       })));
       setPlanBadge("執行中", "running");
       const start = await api("/api/execute_plan_async", {plan});
+      currentExecutionJobId = start.job_id;
+      executionStopRequested = false;
+      $("stopExecutionBtn").disabled = false;
       let lastLogLength = 0;
-      while (true) {
-        const job = await api(`/api/execution/${start.job_id}`, null, true);
-        renderPlan(currentPlan, job.step_statuses);
-        if (job.log && job.log.length > lastLogLength) {
-          appendLog("執行進度", job.log.slice(lastLogLength));
-          lastLogLength = job.log.length;
+      try {
+        while (true) {
+          const job = await api(`/api/execution/${start.job_id}`, null, true);
+          if (!job.http_ok && !job.done) throw job;
+          renderPlan(currentPlan, job.step_statuses);
+          if (job.log && job.log.length > lastLogLength) {
+            appendLog("執行進度", job.log.slice(lastLogLength));
+            lastLogLength = job.log.length;
+          }
+          if (job.done) {
+            const stopped = job.stopped || executionStopRequested;
+            const ok = job.returncode === 0 && !stopped;
+            setPlanBadge(ok ? "已執行" : (stopped ? "已停止" : "執行失敗"), ok ? "ok" : "failed");
+            if (!ok) throw job;
+            return;
+          }
+          await sleep(500);
         }
-        if (job.done) {
-          setPlanBadge(job.returncode === 0 ? "已執行" : "執行失敗", job.returncode === 0 ? "ok" : "failed");
-          if (job.returncode !== 0) throw job;
-          return;
-        }
-        await sleep(500);
+      } finally {
+        $("stopExecutionBtn").disabled = true;
+        currentExecutionJobId = null;
       }
     });
+
+    $("stopExecutionBtn").onclick = async () => {
+      if (!currentExecutionJobId) return;
+      executionStopRequested = true;
+      $("stopExecutionBtn").disabled = true;
+      setPlanBadge("停止中", "running");
+      try {
+        const job = await api(`/api/execution/${currentExecutionJobId}/stop`, {}, true);
+        appendLog("已送出停止任務", job.error || job.log || job);
+      } catch (err) {
+        appendLog("停止任務失敗", err);
+        $("stopExecutionBtn").disabled = false;
+      }
+    };
 
     $("clearBtn").onclick = () => {
       $("log").textContent = "";
@@ -1758,14 +1969,27 @@ HTML = """<!doctype html>
       }
     };
 
+    $("ttsReplayBtn").onclick = () => speakAssistantMessage(currentAssistantMessage(), true);
+
+    $("ttsStopBtn").onclick = () => {
+      if (!ttsSupported()) return;
+      window.speechSynthesis.cancel();
+      $("ttsStatus").textContent = "已停止朗讀。";
+    };
+
     $("provider").onchange = () => {
       $("model").value = "";
       refreshModels();
+      refreshProviderFields();
     };
     $("modelPreset").onchange = () => {
       $("model").value = $("modelPreset").value;
     };
+    if (ttsSupported()) {
+      window.speechSynthesis.onvoiceschanged = loadTTSVoices;
+    }
     refreshModels();
+    loadTTSVoices();
     renderPalette();
     renderPlan({task_id: "manual_plan", user_command: $("command").value, assistant_message: "等待產生計畫。", plan: []});
     loadSkillRegistry();
@@ -1815,6 +2039,8 @@ class TaskUIHandler(BaseHTTPRequestHandler):
                 self.handle_execute_plan()
             elif self.path == "/api/execute_plan_async":
                 self.handle_execute_plan_async()
+            elif self.path.startswith("/api/execution/") and self.path.endswith("/stop"):
+                self.handle_stop_execution()
             elif self.path == "/api/stt":
                 self.handle_stt()
             else:
@@ -1922,6 +2148,8 @@ class TaskUIHandler(BaseHTTPRequestHandler):
             "delta": {"description": "Relative TCP motion in meters.", "widget": "object_xyz"},
             "z_offset": {"description": "Vertical offset from the target object, in meters.", "step": 0.005, "safety_note": "Keep resulting TCP z >= 0.04 m."},
             "tcp_z": {"description": "World-frame TCP z height in meters.", "step": 0.005, "safety_note": "Must be >= 0.04 m."},
+            "orientation": {"description": "Target TCP orientation as quaternion or ABC/RPY Euler fields.", "widget": "object_json"},
+            "orientation_source": {"description": "Use current TCP orientation or object target orientation.", "widget": "select"},
             "position_tolerance": {"description": "Allowed position error in meters.", "step": 0.001},
             "position": {"description": "Gripper command position. Smaller values close more tightly.", "step": 0.01},
             "relation": {"description": "Spatial relation to verify.", "widget": "select"},
@@ -1965,23 +2193,22 @@ class TaskUIHandler(BaseHTTPRequestHandler):
     def handle_prompt(self):
         body = self.read_body()
         command = body.get("command", "")
-        provider = body.get("provider", "openai")
+        provider = self.planner_provider(body.get("provider", "openai"))
         model = body.get("model") or self.default_model(provider)
-        result = self.run_command(
-            [
-                "ros2",
-                "run",
-                "task_executor",
-                "generate_skill_plan.py",
-                command,
-                "--provider",
-                provider,
-                "--model",
-                model,
-                "--dry-run",
-            ],
-            timeout=20,
-        )
+        command_args = [
+            "ros2",
+            "run",
+            "task_executor",
+            "generate_skill_plan.py",
+            command,
+            "--provider",
+            provider,
+            "--model",
+            model,
+            "--dry-run",
+        ]
+        self.add_ollama_url_arg(command_args, provider, self.request_ollama_url(body))
+        result = self.run_command(command_args, timeout=20)
         if result["returncode"] != 0:
             self.send_json(result, HTTPStatus.BAD_GATEWAY)
             return
@@ -1990,32 +2217,35 @@ class TaskUIHandler(BaseHTTPRequestHandler):
     def handle_generate_plan(self):
         body = self.read_body()
         command = body.get("command", "")
-        provider = body.get("provider", "openai")
+        provider = self.planner_provider(body.get("provider", "openai"))
         model = body.get("model") or self.default_model(provider)
         model_timeout, command_timeout = self.request_generation_timeouts(body, provider, model)
         num_predict = self.request_num_predict(body)
+        ollama_num_ctx = self.request_ollama_num_ctx(body)
+        ollama_url = self.request_ollama_url(body)
         with tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False) as stream:
             output_path = stream.name
-        result = self.run_command(
-            [
-                "ros2",
-                "run",
-                "task_executor",
-                "generate_skill_plan.py",
-                command,
-                "--provider",
-                provider,
-                "--model",
-                model,
-                "--timeout-sec",
-                str(model_timeout),
-                "--num-predict",
-                str(num_predict),
-                "--output",
-                output_path,
-            ],
-            timeout=command_timeout,
-        )
+        command_args = [
+            "ros2",
+            "run",
+            "task_executor",
+            "generate_skill_plan.py",
+            command,
+            "--provider",
+            provider,
+            "--model",
+            model,
+            "--timeout-sec",
+            str(model_timeout),
+            "--num-predict",
+            str(num_predict),
+            "--ollama-num-ctx",
+            str(ollama_num_ctx),
+            "--output",
+            output_path,
+        ]
+        self.add_ollama_url_arg(command_args, provider, ollama_url)
+        result = self.run_command(command_args, timeout=command_timeout)
         if result["returncode"] != 0:
             self.send_json(result, HTTPStatus.BAD_GATEWAY)
             return
@@ -2032,15 +2262,25 @@ class TaskUIHandler(BaseHTTPRequestHandler):
         })
 
     def default_model(self, provider):
+        provider = self.planner_provider(provider)
         if provider == "ollama":
             return "qwen3.5:27b-q4_K_M"
+        if provider == "gemini":
+            return "gemini-2.5-flash"
         return "gpt-5.2"
+
+    def planner_provider(self, provider):
+        if provider == "remote_ollama":
+            return "ollama"
+        return provider
 
     def generation_timeouts(self, provider, model):
         if provider == "ollama" and "qwen" in (model or "").lower():
             return 600, 660
         if provider == "ollama":
             return 240, 300
+        if provider == "gemini":
+            return 180, 240
         return 180, 240
 
     def request_generation_timeouts(self, body, provider, model):
@@ -2065,17 +2305,34 @@ class TaskUIHandler(BaseHTTPRequestHandler):
             return 4096
         return min(max(num_predict, 512), 32768)
 
+    def request_ollama_num_ctx(self, body):
+        try:
+            num_ctx = int(body.get("ollama_num_ctx", os.environ.get("OLLAMA_NUM_CTX", 16384)))
+        except (TypeError, ValueError):
+            return 16384
+        return min(max(num_ctx, 4096), 65536)
+
+    def request_ollama_url(self, body):
+        value = (body.get("ollama_url") or os.environ.get("OLLAMA_URL") or "").strip()
+        return value
+
+    def add_ollama_url_arg(self, command, provider, ollama_url):
+        if provider == "ollama" and ollama_url:
+            command.extend(["--ollama-url", ollama_url])
+
     def handle_generate_plan_async(self):
         body = self.read_body()
         command = body.get("command", "")
-        provider = body.get("provider", "openai")
+        provider = self.planner_provider(body.get("provider", "openai"))
         model = body.get("model") or self.default_model(provider)
         model_timeout, command_timeout = self.request_generation_timeouts(body, provider, model)
         num_predict = self.request_num_predict(body)
+        ollama_num_ctx = self.request_ollama_num_ctx(body)
+        ollama_url = self.request_ollama_url(body)
         if not command.strip():
             self.send_json({"error": "command is required"}, HTTPStatus.BAD_REQUEST)
             return
-        job = self.start_generation_job(command, provider, model, model_timeout, command_timeout, num_predict)
+        job = self.start_generation_job(command, provider, model, model_timeout, command_timeout, num_predict, ollama_num_ctx, ollama_url)
         self.send_json({
             "job_id": job["job_id"],
             "done": False,
@@ -2149,9 +2406,84 @@ class TaskUIHandler(BaseHTTPRequestHandler):
                 "step_statuses": job["step_statuses"],
                 "log": job["log"],
                 "error": job["error"],
+                "stopped": job.get("stopped", False),
             }
         status = HTTPStatus.OK if payload["returncode"] in (None, 0) else HTTPStatus.BAD_GATEWAY
         self.send_json(payload, status)
+
+    def handle_stop_execution(self):
+        job_id = self.path.strip("/").split("/")[-2]
+        process = None
+        with EXECUTION_LOCK:
+            job = EXECUTION_JOBS.get(job_id)
+            if job is None:
+                self.send_json({"error": "execution job not found"}, HTTPStatus.NOT_FOUND)
+                return
+            if job["done"]:
+                self.send_json({
+                    "job_id": job_id,
+                    "done": True,
+                    "returncode": job["returncode"],
+                    "step_statuses": job["step_statuses"],
+                    "log": job["log"],
+                    "error": job["error"],
+                    "stopped": job.get("stopped", False),
+                })
+                return
+            job["stop_requested"] = True
+            job["stopped"] = True
+            job["done"] = True
+            job["returncode"] = -signal.SIGTERM
+            job["error"] = "execution stopped by user"
+            job["log"] += "execution stop requested by user\n"
+            self.mark_running_failed(job, "execution stopped by user")
+            process = job.get("process")
+
+        if process is not None and process.poll() is None:
+            threading.Thread(
+                target=self.stop_process_tree,
+                args=(process,),
+                daemon=True,
+            ).start()
+
+        with EXECUTION_LOCK:
+            job = EXECUTION_JOBS[job_id]
+            payload = {
+                "job_id": job_id,
+                "done": job["done"],
+                "returncode": job["returncode"],
+                "step_statuses": job["step_statuses"],
+                "log": job["log"],
+                "error": job["error"],
+                "stopped": job.get("stopped", False),
+            }
+        self.send_json(payload)
+
+    def stop_process_tree(self, process):
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        except OSError:
+            try:
+                process.terminate()
+            except OSError:
+                return
+        try:
+            process.wait(timeout=3)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return
+        except OSError:
+            try:
+                process.kill()
+            except OSError:
+                return
 
     def handle_stt(self):
         content_type = self.headers.get("Content-Type", "")
@@ -2254,6 +2586,8 @@ class TaskUIHandler(BaseHTTPRequestHandler):
         model_timeout=None,
         command_timeout=None,
         num_predict=4096,
+        ollama_num_ctx=16384,
+        ollama_url="",
     ):
         job_id = uuid.uuid4().hex
         if model_timeout is None or command_timeout is None:
@@ -2275,26 +2609,32 @@ class TaskUIHandler(BaseHTTPRequestHandler):
             str(model_timeout),
             "--num-predict",
             str(num_predict),
+            "--ollama-num-ctx",
+            str(ollama_num_ctx),
             "--output",
             output_path,
         ]
+        self.add_ollama_url_arg(command, provider, ollama_url)
+        endpoint_text = f", url {ollama_url}" if provider == "ollama" and ollama_url else ""
         job = {
             "job_id": job_id,
             "command_text": command_text,
             "provider": provider,
             "model": model,
+            "ollama_url": ollama_url,
             "output_path": output_path,
             "model_timeout": model_timeout,
             "num_predict": num_predict,
+            "ollama_num_ctx": ollama_num_ctx,
             "timeout": command_timeout,
             "done": False,
             "returncode": None,
-            "progress": f"starting {provider}:{model} (timeout {model_timeout}s, max tokens {num_predict})",
+            "progress": f"starting {provider}:{model} (timeout {model_timeout}s, max tokens {num_predict}, context {ollama_num_ctx}{endpoint_text})",
             "plan": None,
             "step_statuses": [],
             "stdout": "",
             "stderr": "",
-            "log": f"starting {provider}:{model} with timeout {model_timeout}s and max tokens {num_predict}\n",
+            "log": f"starting {provider}:{model} with timeout {model_timeout}s, max tokens {num_predict}, context {ollama_num_ctx}{endpoint_text}\n",
             "error": "",
         }
         with GENERATION_LOCK:
@@ -2325,6 +2665,7 @@ class TaskUIHandler(BaseHTTPRequestHandler):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 env=env,
+                start_new_session=True,
             )
         except OSError as exc:
             with GENERATION_LOCK:
@@ -2411,6 +2752,9 @@ class TaskUIHandler(BaseHTTPRequestHandler):
             "log": "",
             "error": "",
             "current_step": None,
+            "process": None,
+            "stop_requested": False,
+            "stopped": False,
             "step_statuses": self.make_step_statuses(plan, "pending"),
         }
         with EXECUTION_LOCK:
@@ -2428,6 +2772,15 @@ class TaskUIHandler(BaseHTTPRequestHandler):
         return job
 
     def run_execution_job(self, job_id, command, env):
+        with EXECUTION_LOCK:
+            job = EXECUTION_JOBS[job_id]
+            if job.get("stop_requested"):
+                job["done"] = True
+                job["returncode"] = -15
+                job["stopped"] = True
+                job["error"] = "execution stopped by user"
+                self.mark_running_failed(job, job["error"])
+                return
         try:
             process = subprocess.Popen(
                 command,
@@ -2435,7 +2788,17 @@ class TaskUIHandler(BaseHTTPRequestHandler):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 env=env,
+                start_new_session=True,
             )
+            with EXECUTION_LOCK:
+                job = EXECUTION_JOBS[job_id]
+                job["process"] = process
+                if job.get("stop_requested") and process.poll() is None:
+                    threading.Thread(
+                        target=self.stop_process_tree,
+                        args=(process,),
+                        daemon=True,
+                    ).start()
         except OSError as exc:
             with EXECUTION_LOCK:
                 job = EXECUTION_JOBS[job_id]
@@ -2446,16 +2809,38 @@ class TaskUIHandler(BaseHTTPRequestHandler):
                 self.mark_running_failed(job, str(exc))
             return
 
-        with process.stdout:
-            for line in process.stdout:
-                with EXECUTION_LOCK:
-                    job = EXECUTION_JOBS[job_id]
-                    job["log"] += line
-                    self.update_execution_progress_from_line(job, line)
+        try:
+            with process.stdout:
+                for line in process.stdout:
+                    with EXECUTION_LOCK:
+                        job = EXECUTION_JOBS[job_id]
+                        job["log"] += line
+                        self.update_execution_progress_from_line(job, line)
 
-        returncode = process.wait()
+            returncode = process.wait()
+        except Exception as exc:
+            returncode = 1
+            with EXECUTION_LOCK:
+                job = EXECUTION_JOBS[job_id]
+                message = f"execution monitor failed: {exc}"
+                job["returncode"] = returncode
+                job["done"] = True
+                job["error"] = message
+                job["log"] += f"{message}\n"
+                self.mark_running_failed(job, message)
+            return
+
         with EXECUTION_LOCK:
             job = EXECUTION_JOBS[job_id]
+            job["process"] = None
+            if job.get("stop_requested"):
+                job["returncode"] = returncode
+                job["done"] = True
+                job["stopped"] = True
+                job["error"] = "execution stopped by user"
+                job["log"] += "execution stopped by user\n"
+                self.mark_running_failed(job, job["error"])
+                return
             job["returncode"] = returncode
             job["done"] = True
             if returncode == 0:

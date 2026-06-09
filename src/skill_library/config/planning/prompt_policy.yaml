@@ -16,7 +16,10 @@ rules:
   - Non-object robot motion tasks are allowed when they can be expressed with available motion skills. Examples include waving, moving to ready, moving the TCP to a safe pose, or making short relative TCP motions.
   - Use only skills listed in skill_registry.
   - Use only primitive skills. Task concepts such as pick, place, and stack must be expanded into primitive steps.
+  - For pick/place/stack from a free object, do not return only observe_scene; output the full primitive sequence.
+  - Every close_gripper step must include args.position, normally default_parameters.grasp_close_position.
   - Do not invent object names, region names, ROS topics, or skill names.
+  - 'Valid target_type values: move=ready|object|region|pose; move_cartesian_path=object|pose|relative.'
   - Spatial relation values are strings. Use "on", not bare YAML-style on.
   - Use consecutive integer step numbers starting at 1.
 
@@ -29,6 +32,7 @@ composition_principles:
   - Use move for longer seeded-IK transit to object, region, ready, or world pose targets. Use move_cartesian_path for short straight TCP segments near objects, placement targets, contact motions, and relative retreats.
   - Plan conservative intermediate waypoints before contact, grasp, placement, or pushing; avoid jumping directly to a contact pose when an approach pose is needed.
   - Choose TCP orientation according to the interaction. Prefer preserving the current orientation for simple transit, but adjust orientation when object pose, grasp alignment, contact side, placement direction, or task intent makes a different tool orientation safer or more effective.
+  - Orientation is optional. Omit it to preserve current TCP orientation; use orientation_source=object for object alignment; explicit orientation may be quaternion x/y/z/w or ABC/RPY.
   - For grasping tasks, use the phase pattern open if needed, approach, Cartesian contact approach, close, attach, retreat.
   - For placement tasks, use the phase pattern approach above target, Cartesian descent, detach, open, retreat, and verify if the relation matters.
   - For chained tasks, complete each clause in order and carry forward the implied world/task state from previous clauses.
@@ -69,7 +73,7 @@ examples:
     intent: Pick or stack objects by grasping.
     pattern: >-
       observe_scene, open_gripper if empty, move above source object, short Cartesian
-      approach, close_gripper, attach_object, relative upward retreat, move above
+      approach, close_gripper(position=grasp_close_position), attach_object, relative upward retreat, move above
       destination, short Cartesian descent, detach_object, open_gripper, retreat,
       verify_relation if the task states a relation.
   chained_task:
@@ -89,7 +93,6 @@ examples:
     intent: Perform safe non-object arm or TCP motion such as waving.
     pattern: >-
       For a gesture like waving, do not refuse just because it is not pick/place/stack.
-      Use move(target_type=ready) or a safe move(target_type=pose) as a starting pose,
-      then compose a few short move_cartesian_path(target_type=relative) lateral or
-      vertical strokes while keeping TCP z >= 0.04, and optionally return to ready.
+      Compose safe movement phases from the available motion skills while keeping
+      TCP z >= 0.04, and choose target types and relative strokes according to the gesture.
       Avoid gripper, attach, detach, and verify steps unless specifically requested.

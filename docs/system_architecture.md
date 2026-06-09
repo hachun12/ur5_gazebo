@@ -170,7 +170,7 @@ The planner performs these steps:
    - allowed skill registry
    - atomic skill policy
    - task recipes
-5. Send prompt to OpenAI API or local Ollama.
+5. Send prompt to the selected LLM provider.
 6. Parse LLM output as JSON.
 7. Validate plan locally.
 8. Optionally repair invalid output by asking the model again.
@@ -181,6 +181,7 @@ Supported providers:
 ```bash
 --provider openai
 --provider ollama
+--provider gemini
 ```
 
 Useful commands:
@@ -440,11 +441,12 @@ right_region
 front_region
 ```
 
-## Local LLM And OpenAI
+## LLM Providers
 
 The planner can use either remote or local models:
 
 - OpenAI API for higher-quality cloud planning.
+- Gemini API for Google-hosted cloud planning.
 - Ollama for offline local planning.
 
 OpenAI requires:
@@ -452,6 +454,14 @@ OpenAI requires:
 ```bash
 export OPENAI_API_KEY="your API key"
 ```
+
+Gemini requires:
+
+```bash
+export GEMINI_API_KEY="your API key"
+```
+
+Key files are also supported: `OPENAI_API_KEY_FILE`, `GEMINI_API_KEY_FILE`, and `GOOGLE_API_KEY_FILE`.
 
 Ollama example:
 

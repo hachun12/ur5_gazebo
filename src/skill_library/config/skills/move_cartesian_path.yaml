@@ -1,5 +1,5 @@
 skill_id: move_cartesian_path
-description: Move gripper_tcp along a short Cartesian path while preserving the current tool orientation.
+description: Move gripper_tcp along a short Cartesian path, preserving current tool orientation unless an explicit orientation is provided.
 category: motion
 parameters:
   target_type:
@@ -15,6 +15,13 @@ parameters:
   delta:
     type: object
     required: false
+  orientation:
+    type: object
+    required: false
+  orientation_source:
+    type: string
+    required: false
+    enum: [current, object]
   z_offset:
     type: number
     required: false

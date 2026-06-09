@@ -14,7 +14,7 @@ from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
 from control_msgs.action import FollowJointTrajectory
 from gazebo_msgs.srv import GetEntityState
-from geometry_msgs.msg import Pose
+from geometry_msgs.msg import Pose, Quaternion
 from moveit_msgs.action import ExecuteTrajectory, MoveGroup
 from moveit_msgs.msg import Constraints, JointConstraint, MotionPlanRequest, OrientationConstraint, PositionConstraint
 from moveit_msgs.srv import GetCartesianPath, GetPositionIK
@@ -170,6 +170,7 @@ class SkillPlanExecutor(Node):
 
     def validate_skill_specific_args(self, skill_id, args):
         if skill_id == "move":
+            self.require_validation_orientation_args(skill_id, args)
             target_type = args.get("target_type")
             if target_type == "object":
                 self.require_validation_arg(skill_id, args, "object")
@@ -183,6 +184,7 @@ class SkillPlanExecutor(Node):
             elif target_type == "ready":
                 return
         elif skill_id == "move_cartesian_path":
+            self.require_validation_orientation_args(skill_id, args)
             target_type = args.get("target_type")
             if target_type == "object":
                 self.require_validation_arg(skill_id, args, "object")
@@ -205,6 +207,40 @@ class SkillPlanExecutor(Node):
                 raise PlanValidationError(f"{skill_id}.{name} missing required field: {axis}")
             if not isinstance(value[axis], (int, float)):
                 raise PlanValidationError(f"{skill_id}.{name}.{axis} must be a number")
+        if "orientation" in value:
+            self.require_validation_orientation(skill_id, value["orientation"], f"{name}.orientation")
+
+    def require_validation_orientation_args(self, skill_id, args):
+        if "orientation" in args:
+            self.require_validation_orientation(skill_id, args["orientation"], "orientation")
+        source = args.get("orientation_source")
+        if source is not None and source not in ("current", "object"):
+            raise PlanValidationError(f"{skill_id}.orientation_source must be one of ['current', 'object']")
+        if source == "object" and args.get("target_type") != "object":
+            raise PlanValidationError(f"{skill_id}.orientation_source=object requires target_type=object")
+
+    def require_validation_orientation(self, skill_id, value, field):
+        if not isinstance(value, dict):
+            raise PlanValidationError(f"{skill_id}.{field} must be an object")
+        alternatives = (
+            ("x", "y", "z", "w"),
+            ("qx", "qy", "qz", "qw"),
+            ("a", "b", "c"),
+            ("roll", "pitch", "yaw"),
+            ("a_deg", "b_deg", "c_deg"),
+            ("roll_deg", "pitch_deg", "yaw_deg"),
+        )
+        if not any(all(name in value for name in names) for names in alternatives):
+            raise PlanValidationError(
+                f"{skill_id}.{field} requires x/y/z/w, qx/qy/qz/qw, "
+                "a/b/c, roll/pitch/yaw, a_deg/b_deg/c_deg, or roll_deg/pitch_deg/yaw_deg"
+            )
+        for names in alternatives:
+            if all(name in value for name in names):
+                for name in names:
+                    if not isinstance(value[name], (int, float)):
+                        raise PlanValidationError(f"{skill_id}.{field}.{name} must be a number")
+                return
 
     def require_min_tcp_z(self, skill_id, value, field):
         if not isinstance(value, (int, float)):
@@ -328,11 +364,12 @@ class SkillPlanExecutor(Node):
 
         if target_type == "object":
             object_name = self.required_arg(args, "object", "move target_type=object")
-            pose = self.get_entity_pose(object_name)
+            object_pose = self.get_entity_pose(object_name)
             z_offset = float(args.get("z_offset", 0.16))
-            x = pose.position.x
-            y = pose.position.y
-            z = pose.position.z + z_offset
+            x = object_pose.position.x
+            y = object_pose.position.y
+            z = object_pose.position.z + z_offset
+            orientation = self.resolve_target_orientation(args, object_pose=object_pose)
             label = f"move(object={object_name})"
         elif target_type == "region":
             region = self.required_arg(args, "region", "move target_type=region")
@@ -342,6 +379,7 @@ class SkillPlanExecutor(Node):
             x = target["x"]
             y = target["y"]
             z = float(args.get("tcp_z", args.get("z_offset", 0.09)))
+            orientation = self.resolve_target_orientation(args)
             label = f"move(region={region})"
             tolerance = float(args.get("position_tolerance", 0.02))
         elif target_type == "pose":
@@ -349,6 +387,7 @@ class SkillPlanExecutor(Node):
             x = pose["x"]
             y = pose["y"]
             z = pose["z"]
+            orientation = self.resolve_target_orientation(args, pose)
             label = "move(pose)"
         else:
             raise RuntimeError(f"unsupported move target_type: {target_type}")
@@ -357,6 +396,7 @@ class SkillPlanExecutor(Node):
             x,
             y,
             z,
+            orientation=orientation,
             label=label,
             position_tolerance=tolerance,
         )
@@ -388,11 +428,12 @@ class SkillPlanExecutor(Node):
 
         if target_type == "object":
             object_name = self.required_arg(args, "object", "move_cartesian_path target_type=object")
-            pose = self.get_entity_pose(object_name)
+            object_pose = self.get_entity_pose(object_name)
             z_offset = float(args.get("z_offset", 0.04))
-            x = pose.position.x
-            y = pose.position.y
-            z = pose.position.z + z_offset
+            x = object_pose.position.x
+            y = object_pose.position.y
+            z = object_pose.position.z + z_offset
+            orientation = self.resolve_target_orientation(args, object_pose=object_pose)
             label = f"move_cartesian_path(object={object_name})"
             tolerance = float(args.get("position_tolerance", 0.012))
         elif target_type == "pose":
@@ -400,6 +441,7 @@ class SkillPlanExecutor(Node):
             x = pose["x"]
             y = pose["y"]
             z = pose["z"]
+            orientation = self.resolve_target_orientation(args, pose)
             label = "move_cartesian_path(pose)"
         elif target_type == "relative":
             delta = self.required_pose(args, "delta", "move_cartesian_path target_type=relative", default_zero=True)
@@ -407,6 +449,7 @@ class SkillPlanExecutor(Node):
             x = tcp_pose.position.x + delta["x"]
             y = tcp_pose.position.y + delta["y"]
             z = tcp_pose.position.z + delta["z"]
+            orientation = self.resolve_target_orientation(args, delta)
             label = f"move_cartesian_path(relative={delta})"
         else:
             raise RuntimeError(f"unsupported move_cartesian_path target_type: {target_type}")
@@ -415,6 +458,7 @@ class SkillPlanExecutor(Node):
             x,
             y,
             z,
+            orientation=orientation,
             label=label,
             position_tolerance=tolerance,
         )
@@ -466,16 +510,90 @@ class SkillPlanExecutor(Node):
                     continue
                 raise RuntimeError(f"{context}.{name} requires number field: {axis}")
             pose[axis] = float(value[axis])
+        if "orientation" in value:
+            pose["orientation"] = value["orientation"]
         return pose
 
-    def move_tcp_to_pose(self, x, y, z, label, position_tolerance=0.015):
+    def resolve_target_orientation(self, args, pose=None, object_pose=None):
+        orientation = args.get("orientation")
+        if orientation is None and isinstance(pose, dict):
+            orientation = pose.get("orientation")
+        if orientation is not None:
+            return self.parse_orientation(orientation)
+
+        source = args.get("orientation_source", "current")
+        if source == "object":
+            if object_pose is None:
+                raise RuntimeError("orientation_source=object requires an object target")
+            return object_pose.orientation
+        if source not in ("current", "", None):
+            raise RuntimeError(f"unsupported orientation_source: {source}")
+        return self.get_tcp_pose().orientation
+
+    def parse_orientation(self, value):
+        if not isinstance(value, dict):
+            raise RuntimeError("orientation must be an object")
+        if all(field in value for field in ("x", "y", "z", "w")):
+            return self.normalized_quaternion(value["x"], value["y"], value["z"], value["w"])
+        if all(field in value for field in ("qx", "qy", "qz", "qw")):
+            return self.normalized_quaternion(value["qx"], value["qy"], value["qz"], value["qw"])
+        if all(field in value for field in ("a", "b", "c")):
+            return self.euler_xyz_to_quaternion(value["a"], value["b"], value["c"])
+        if all(field in value for field in ("roll", "pitch", "yaw")):
+            return self.euler_xyz_to_quaternion(value["roll"], value["pitch"], value["yaw"])
+        if all(field in value for field in ("a_deg", "b_deg", "c_deg")):
+            return self.euler_xyz_to_quaternion(
+                math.radians(value["a_deg"]),
+                math.radians(value["b_deg"]),
+                math.radians(value["c_deg"]),
+            )
+        if all(field in value for field in ("roll_deg", "pitch_deg", "yaw_deg")):
+            return self.euler_xyz_to_quaternion(
+                math.radians(value["roll_deg"]),
+                math.radians(value["pitch_deg"]),
+                math.radians(value["yaw_deg"]),
+            )
+        raise RuntimeError(
+            "orientation requires quaternion x/y/z/w or qx/qy/qz/qw, "
+            "or Euler a/b/c, roll/pitch/yaw, a_deg/b_deg/c_deg, or roll_deg/pitch_deg/yaw_deg"
+        )
+
+    def normalized_quaternion(self, x, y, z, w):
+        qx = float(x)
+        qy = float(y)
+        qz = float(z)
+        qw = float(w)
+        norm = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+        if norm <= 1e-9:
+            raise RuntimeError("orientation quaternion norm must be non-zero")
+        q = Quaternion()
+        q.x = qx / norm
+        q.y = qy / norm
+        q.z = qz / norm
+        q.w = qw / norm
+        return q
+
+    def euler_xyz_to_quaternion(self, roll, pitch, yaw):
+        cr = math.cos(float(roll) * 0.5)
+        sr = math.sin(float(roll) * 0.5)
+        cp = math.cos(float(pitch) * 0.5)
+        sp = math.sin(float(pitch) * 0.5)
+        cy = math.cos(float(yaw) * 0.5)
+        sy = math.sin(float(yaw) * 0.5)
+        return self.normalized_quaternion(
+            sr * cp * cy - cr * sp * sy,
+            cr * sp * cy + sr * cp * sy,
+            cr * cp * sy - sr * sp * cy,
+            cr * cp * cy + sr * sp * sy,
+        )
+
+    def move_tcp_to_pose(self, x, y, z, label, position_tolerance=0.015, orientation=None):
         self.require_runtime_tcp_z(z, label)
-        current_pose = self.get_tcp_pose()
         target = Pose()
         target.position.x = x
         target.position.y = y
         target.position.z = z
-        target.orientation = current_pose.orientation
+        target.orientation = orientation or self.get_tcp_pose().orientation
 
         self.get_logger().info(
             f"{label}: MoveGroupInterface target gripper_tcp "
@@ -485,14 +603,13 @@ class SkillPlanExecutor(Node):
         )
         self.call_move_to_pose(target, label)
 
-    def move_tcp_cartesian_to_pose(self, x, y, z, label, position_tolerance=0.015):
+    def move_tcp_cartesian_to_pose(self, x, y, z, label, position_tolerance=0.015, orientation=None):
         self.require_runtime_tcp_z(z, label)
-        current_pose = self.get_tcp_pose()
         target = Pose()
         target.position.x = x
         target.position.y = y
         target.position.z = z
-        target.orientation = current_pose.orientation
+        target.orientation = orientation or self.get_tcp_pose().orientation
 
         self.get_logger().info(
             f"{label}: Cartesian target gripper_tcp "
@@ -503,15 +620,22 @@ class SkillPlanExecutor(Node):
         self.compute_and_execute_cartesian_path(target, label)
 
     def get_tcp_pose(self):
-        try:
-            transform = self.tf_buffer.lookup_transform(
-                "world",
-                "gripper_tcp",
-                Time(),
-                timeout=Duration(seconds=1.0),
-            )
-        except TransformException as exc:
-            raise RuntimeError(f"failed to lookup world->gripper_tcp: {exc}") from exc
+        deadline = time.monotonic() + 5.0
+        last_error = None
+        while rclpy.ok():
+            try:
+                transform = self.tf_buffer.lookup_transform(
+                    "world",
+                    "gripper_tcp",
+                    Time(),
+                    timeout=Duration(seconds=0.2),
+                )
+                break
+            except TransformException as exc:
+                last_error = exc
+                rclpy.spin_once(self, timeout_sec=0.05)
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"failed to lookup world->gripper_tcp: {last_error}") from last_error
 
         pose = Pose()
         pose.position.x = transform.transform.translation.x
@@ -524,14 +648,13 @@ class SkillPlanExecutor(Node):
         if z < MIN_TCP_Z:
             raise RuntimeError(f"{label}: TCP target z={z:.3f} is below safety minimum {MIN_TCP_Z:.2f} m")
 
-    def move_tcp_seeded_ik_joint_goal(self, x, y, z, label, position_tolerance=0.015):
+    def move_tcp_seeded_ik_joint_goal(self, x, y, z, label, position_tolerance=0.015, orientation=None):
         self.require_runtime_tcp_z(z, label)
-        current_pose = self.get_tcp_pose()
         target = Pose()
         target.position.x = x
         target.position.y = y
         target.position.z = z
-        target.orientation = current_pose.orientation
+        target.orientation = orientation or self.get_tcp_pose().orientation
 
         self.get_logger().info(
             f"{label}: seeded IK target gripper_tcp "

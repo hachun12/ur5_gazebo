@@ -5,6 +5,7 @@
 目前支援兩條路線：
 
 - `openai`：快速概念驗證用，預設 provider。
+- `gemini`：使用 Google Gemini API 的雲端規劃路線。
 - `ollama`：未來本地端部署用，保留同一套 prompt/validator。
 
 ## Package Entry Point
@@ -27,6 +28,14 @@ output policy: atomic skills only
 export OPENAI_API_KEY="你的 API key"
 ```
 
+使用 Gemini API 前需設定：
+
+```bash
+export GEMINI_API_KEY="你的 API key"
+```
+
+若偏好外部 key 檔，也支援 `OPENAI_API_KEY_FILE`、`GEMINI_API_KEY_FILE`；Gemini 另外相容 `GOOGLE_API_KEY` 與 `GOOGLE_API_KEY_FILE`。
+
 快速產生 plan：
 
 ```bash
@@ -43,6 +52,21 @@ ros2 run task_executor generate_skill_plan.py \
   "把藍色方塊疊到綠色方塊上" \
   --provider ollama \
   --model gemma4:latest
+```
+
+若 Ollama 跑在另一台 PC，請參考：
+
+```text
+docs/remote_ollama_llm_server_setup.md
+```
+
+若要使用 Gemini API：
+
+```bash
+ros2 run task_executor generate_skill_plan.py \
+  "把藍色方塊疊到綠色方塊上" \
+  --provider gemini \
+  --model gemini-2.5-flash
 ```
 
 若尚未確認 LLM provider 可用，可以先只印 prompt：
@@ -214,7 +238,7 @@ ros2 run task_executor generate_skill_plan.py \
 
 ## Notes
 
-這個 planner 目前是 prompt engineering + validator 的 MVP。OpenAI provider 用來快速驗證 TAMP/skill pipeline 是否合理；Ollama provider 則用來保留未來離線部署能力。下一步會接 Web UI，讓使用者可以：
+這個 planner 目前是 prompt engineering + validator 的 MVP。OpenAI/Gemini provider 用來快速驗證 TAMP/skill pipeline 是否合理；Ollama provider 則用來保留未來離線部署能力。下一步會接 Web UI，讓使用者可以：
 
 - 輸入文字任務。
 - 查看 world state。

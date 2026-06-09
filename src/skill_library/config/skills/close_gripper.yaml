@@ -4,7 +4,7 @@ category: manipulation
 parameters:
   position:
     type: number
-    required: false
+    required: true
 preconditions:
   - robotiq_gripper_controller_active
 effects:

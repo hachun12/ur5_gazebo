@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>System Architecture | UR5 Gazebo</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f7f8fa;
+      --paper: #ffffff;
+      --ink: #18202a;
+      --muted: #5d6978;
+      --line: #dbe1e8;
+      --accent: #136f63;
+      --accent-soft: #e7f4f1;
+      --code-bg: #111827;
+      --code-ink: #e5e7eb;
+      --shadow: 0 18px 55px rgba(24, 32, 42, 0.09);
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.65;
+    }
+
+    .page {
+      display: grid;
+      grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+      gap: 32px;
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 32px 28px 56px;
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 24px;
+      align-self: start;
+      max-height: calc(100vh - 48px);
+      overflow: auto;
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.86);
+      box-shadow: 0 10px 35px rgba(24, 32, 42, 0.06);
+    }
+
+    .sidebar h2 {
+      margin: 0 0 12px;
+      font-size: 0.82rem;
+      letter-spacing: 0;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .toc { display: grid; gap: 4px; }
+
+    .toc a {
+      display: block;
+      padding: 6px 8px;
+      border-radius: 6px;
+      color: var(--muted);
+      font-size: 0.92rem;
+      line-height: 1.35;
+      text-decoration: none;
+    }
+
+    .toc a:hover {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .toc-level-1 { font-weight: 700; color: var(--ink) !important; }
+    .toc-level-2 { margin-left: 8px; }
+    .toc-level-3 { margin-left: 20px; font-size: 0.86rem !important; }
+
+    main {
+      min-width: 0;
+      padding: 44px 56px 64px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--paper);
+      box-shadow: var(--shadow);
+    }
+
+    h1, h2, h3, h4, h5, h6 {
+      position: relative;
+      margin: 2.1em 0 0.65em;
+      line-height: 1.24;
+      letter-spacing: 0;
+    }
+
+    h1 {
+      margin-top: 0;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--line);
+      font-size: clamp(2rem, 4vw, 3.2rem);
+    }
+
+    h2 {
+      padding-top: 10px;
+      font-size: 1.55rem;
+    }
+
+    h3 { font-size: 1.18rem; }
+
+    .anchor {
+      margin-left: 8px;
+      color: #a3acb8;
+      font-size: 0.8em;
+      text-decoration: none;
+      opacity: 0;
+    }
+
+    h1:hover .anchor,
+    h2:hover .anchor,
+    h3:hover .anchor,
+    h4:hover .anchor { opacity: 1; }
+
+    p { margin: 0 0 1rem; }
+
+    ul, ol {
+      margin: 0 0 1.15rem 1.25rem;
+      padding: 0;
+    }
+
+    li { margin: 0.35rem 0; }
+
+    code {
+      padding: 0.12em 0.34em;
+      border-radius: 5px;
+      background: #eef2f6;
+      color: #223044;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 0.92em;
+    }
+
+    .code-block {
+      position: relative;
+      margin: 1rem 0 1.35rem;
+      border-radius: 8px;
+      background: var(--code-bg);
+      overflow: hidden;
+    }
+
+    .code-label {
+      position: absolute;
+      top: 10px;
+      right: 12px;
+      color: #9ca3af;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 0.72rem;
+    }
+
+    pre {
+      margin: 0;
+      padding: 38px 18px 18px;
+      overflow: auto;
+    }
+
+    pre code {
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+      color: var(--code-ink);
+      font-size: 0.9rem;
+      line-height: 1.55;
+      white-space: pre;
+    }
+
+    @media (max-width: 980px) {
+      .page {
+        grid-template-columns: 1fr;
+        padding: 18px;
+      }
+
+      .sidebar {
+        position: static;
+        max-height: none;
+      }
+
+      main { padding: 30px 22px 44px; }
+    }
+
+    @media print {
+      body { background: white; }
+      .page { display: block; max-width: none; padding: 0; }
+      .sidebar { display: none; }
+      main { border: 0; box-shadow: none; padding: 0; }
+      .anchor { display: none; }
+      .code-block { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <aside class="sidebar" aria-label="Table of contents">
+      <h2>Contents</h2>
+      <nav class="toc">
+<a class="toc-level-1" href="#system-architecture">System Architecture</a>
+<a class="toc-level-2" href="#goal">Goal</a>
+<a class="toc-level-2" href="#high-level-flow">High-Level Flow</a>
+<a class="toc-level-2" href="#ros-packages">ROS Packages</a>
+<a class="toc-level-3" href="#ur5description"><code>ur5_description</code></a>
+<a class="toc-level-3" href="#ur5gazebo"><code>ur5_gazebo</code></a>
+<a class="toc-level-3" href="#ur5moveitconfig"><code>ur5_moveit_config</code></a>
+<a class="toc-level-3" href="#moveitskillserver"><code>moveit_skill_server</code></a>
+<a class="toc-level-3" href="#skilllibrary"><code>skill_library</code></a>
+<a class="toc-level-3" href="#taskexecutor"><code>task_executor</code></a>
+<a class="toc-level-2" href="#planner-architecture">Planner Architecture</a>
+<a class="toc-level-2" href="#prompt-policy">Prompt Policy</a>
+<a class="toc-level-2" href="#skill-library">Skill Library</a>
+<a class="toc-level-2" href="#skill-plan-format">Skill Plan Format</a>
+<a class="toc-level-2" href="#executor-architecture">Executor Architecture</a>
+<a class="toc-level-2" href="#web-ui-architecture">Web UI Architecture</a>
+<a class="toc-level-2" href="#world-state">World State</a>
+<a class="toc-level-2" href="#task-state-memory">Task State Memory</a>
+<a class="toc-level-2" href="#llm-providers">LLM Providers</a>
+<a class="toc-level-2" href="#extension-guide">Extension Guide</a>
+<a class="toc-level-3" href="#add-a-new-skill">Add A New Skill</a>
+<a class="toc-level-3" href="#adjust-prompt-behavior">Adjust Prompt Behavior</a>
+<a class="toc-level-2" href="#current-design-boundaries">Current Design Boundaries</a>
+      </nav>
+    </aside>
+    <main>
+<h1 id="system-architecture">System Architecture<a class="anchor" href="#system-architecture" aria-label="Link to System Architecture">#</a></h1>
+<p>本文件整理目前 UR5 Gazebo 專案的系統架構、資料流、prompt/skill 設計，以及未來擴充 skill 的位置。</p>
+<h2 id="goal">Goal<a class="anchor" href="#goal" aria-label="Link to Goal">#</a></h2>
+<p>目前系統目標是讓使用者用自然語言描述桌面操作任務，例如「把藍色方塊疊到綠色方塊上」，系統將任務轉成一串可驗證的 robot skills，並在 Gazebo + MoveIt2 模擬環境中逐步執行。</p>
+<p>系統刻意把「任務規劃」和「機器人控制」分開：</p>
+<ul>
+<li>LLM planner 只負責產生 JSON skill plan。</li>
+<li>Validator 只負責檢查 skill 名稱、順序與參數 schema。</li>
+<li>Executor 才負責呼叫 ROS 2 / Gazebo / MoveIt2 執行動作。</li>
+</ul>
+<p>這樣做可以降低 LLM 直接控制機器人的風險，也方便未來替換模型、調整 prompt 或新增 skill。</p>
+<h2 id="high-level-flow">High-Level Flow<a class="anchor" href="#high-level-flow" aria-label="Link to High-Level Flow">#</a></h2>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">User
+  |
+  v
+Web Task UI / CLI
+  |
+  v
+generate_skill_plan.py
+  | reads
+  |-- skill_library/config/skills/*.yaml
+  |-- skill_library/config/planning/prompt_policy.yaml
+  |
+  v
+LLM provider
+  |-- OpenAI API
+  |-- Ollama local model
+  |
+  v
+JSON skill plan
+  |
+  v
+execute_skill_plan.py
+  | validates with skill YAML schemas
+  | executes skill_&lt;skill_id&gt;() handlers
+  |
+  v
+ROS 2 / Gazebo / MoveIt2
+  |-- Gazebo entity state
+  |-- ros2_control trajectory controllers
+  |-- MoveIt2 planning and execution
+  |-- sim grasp attach/detach adapter</code></pre></div>
+<h2 id="ros-packages">ROS Packages<a class="anchor" href="#ros-packages" aria-label="Link to ROS Packages">#</a></h2>
+<h3 id="ur5description"><code>ur5_description</code><a class="anchor" href="#ur5description" aria-label="Link to ur5_description">#</a></h3>
+<p>Defines the robot model:</p>
+<ul>
+<li>UR5 URDF/xacro.</li>
+<li>Robotiq 2F-85 gripper model.</li>
+<li>Meshes and RViz display config.</li>
+<li>ros2_control tags used by simulation controllers.</li>
+</ul>
+<p>Important paths:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/ur5_description/urdf/
+src/ur5_description/meshes/
+src/ur5_description/rviz/</code></pre></div>
+<h3 id="ur5gazebo"><code>ur5_gazebo</code><a class="anchor" href="#ur5gazebo" aria-label="Link to ur5_gazebo">#</a></h3>
+<p>Owns the simulation bringup:</p>
+<ul>
+<li>Gazebo world.</li>
+<li>ros2_control controller config.</li>
+<li>UR5 + gripper simulation launch.</li>
+<li>Full bringup launch that can start Gazebo, MoveIt2, and RViz2 together.</li>
+<li>Utility scripts for smoke tests and simulated grasp attach/detach.</li>
+</ul>
+<p>Important entry points:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 launch ur5_gazebo sim.launch.py
+ros2 launch ur5_gazebo full_bringup.launch.py
+ros2 run ur5_gazebo print_world_state.py
+ros2 run ur5_gazebo grasp_target.py attach blue_block
+ros2 run ur5_gazebo grasp_target.py detach</code></pre></div>
+<h3 id="ur5moveitconfig"><code>ur5_moveit_config</code><a class="anchor" href="#ur5moveitconfig" aria-label="Link to ur5_moveit_config">#</a></h3>
+<p>Contains MoveIt2 configuration:</p>
+<ul>
+<li>SRDF.</li>
+<li>Kinematics config.</li>
+<li>OMPL planning config.</li>
+<li>MoveIt controller config.</li>
+<li>RViz MoveIt launch.</li>
+</ul>
+<p>Important entry point:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 launch ur5_moveit_config moveit_rviz.launch.py</code></pre></div>
+<h3 id="moveitskillserver"><code>moveit_skill_server</code><a class="anchor" href="#moveitskillserver" aria-label="Link to moveit_skill_server">#</a></h3>
+<p>Provides a small MoveIt service wrapper:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/moveit_skill_server/srv/MoveToPose.srv
+src/moveit_skill_server/src/moveit_skill_server_node.cpp</code></pre></div>
+<p>It wraps <code>MoveGroupInterface</code> for <code>ur_manipulator</code> and exposes a <code>move_to_pose</code> style service. The current Python executor mostly talks to MoveIt actions/services directly, but this package remains useful as a future clean interface for pose-level skills.</p>
+<h3 id="skilllibrary"><code>skill_library</code><a class="anchor" href="#skilllibrary" aria-label="Link to skill_library">#</a></h3>
+<p>Defines the skill catalog and planning policy. This package does not execute skills by itself. It stores metadata used by the planner and executor.</p>
+<p>Skill schemas:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/skill_library/config/skills/*.yaml</code></pre></div>
+<p>Prompt policy:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/skill_library/config/planning/prompt_policy.yaml</code></pre></div>
+<p><code>CMakeLists.txt</code> installs the whole <code>config/</code> directory into the ROS package share path, so <code>ros2 run</code> tools can load these files after <code>colcon build</code>.</p>
+<h3 id="taskexecutor"><code>task_executor</code><a class="anchor" href="#taskexecutor" aria-label="Link to task_executor">#</a></h3>
+<p>Contains the task-level tools:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/task_executor/scripts/generate_skill_plan.py
+src/task_executor/scripts/execute_skill_plan.py
+src/task_executor/scripts/web_task_ui.py
+src/task_executor/examples/*.json</code></pre></div>
+<p>Responsibilities:</p>
+<ul>
+<li>Generate skill plans from natural language.</li>
+<li>Validate skill plans against <code>skill_library</code>.</li>
+<li>Execute skill plans in ROS 2.</li>
+<li>Provide a Web UI for plan generation, validation, execution status, logs, and local speech-to-text.</li>
+</ul>
+<h2 id="planner-architecture">Planner Architecture<a class="anchor" href="#planner-architecture" aria-label="Link to Planner Architecture">#</a></h2>
+<p>Planner entry point:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 run task_executor generate_skill_plan.py &quot;&lt;task&gt;&quot;</code></pre></div>
+<p>The planner performs these steps:</p>
+<ol>
+<li>Load skill schemas from <code>skill_library/config/skills/*.yaml</code>.</li>
+<li>Load prompt policy from <code>skill_library/config/planning/prompt_policy.yaml</code>.</li>
+<li>Load world state from <code>--world-state-file</code>, or use a built-in tabletop default.</li>
+<li>Build a prompt containing:</li>
+</ol>
+<p>- user command - available objects and regions - allowed skill registry - atomic skill policy - task recipes</p>
+<ol start="5">
+<li>Send prompt to the selected LLM provider.</li>
+<li>Parse LLM output as JSON.</li>
+<li>Validate plan locally.</li>
+<li>Optionally repair invalid output by asking the model again.</li>
+<li>Print or save the final JSON skill plan.</li>
+</ol>
+<p>Supported providers:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">--provider openai
+--provider ollama
+--provider gemini</code></pre></div>
+<p>Useful commands:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 run task_executor generate_skill_plan.py \
+  &quot;把藍色方塊疊到綠色方塊上&quot; \
+  --provider ollama \
+  --model gemma4:latest \
+  --output /tmp/stack_blue_on_green.json</code></pre></div>
+<p>Dry-run only prints the prompt:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 run task_executor generate_skill_plan.py \
+  &quot;把藍色方塊疊到綠色方塊上&quot; \
+  --dry-run</code></pre></div>
+<h2 id="prompt-policy">Prompt Policy<a class="anchor" href="#prompt-policy" aria-label="Link to Prompt Policy">#</a></h2>
+<p>Prompt behavior is configured here:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/skill_library/config/planning/prompt_policy.yaml</code></pre></div>
+<p>This file controls:</p>
+<ul>
+<li>Planner role.</li>
+<li>General rules.</li>
+<li>Atomic skill allow-list.</li>
+<li>Default numeric parameters.</li>
+<li>Recipes for common tasks such as pick, place, and stack.</li>
+</ul>
+<p>Example responsibilities:</p>
+<div class="code-block"><span class="code-label">yaml</span><pre><code class="language-yaml">atomic_skills:
+  - observe_scene
+  - move
+  - move_cartesian_path
+  - close_gripper
+  - attach_object
+  - detach_object
+  - verify_relation</code></pre></div>
+<p>The prompt policy is where we teach the LLM how to combine skills. The skill YAML files define what skills exist and what arguments they accept.</p>
+<h2 id="skill-library">Skill Library<a class="anchor" href="#skill-library" aria-label="Link to Skill Library">#</a></h2>
+<p>Each skill YAML file defines a skill id, description, and argument schema. Example:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/skill_library/config/skills/move.yaml
+src/skill_library/config/skills/move_cartesian_path.yaml
+src/skill_library/config/skills/close_gripper.yaml
+src/skill_library/config/skills/attach_object.yaml</code></pre></div>
+<p>The YAML files are used by:</p>
+<ul>
+<li><code>generate_skill_plan.py</code> to tell the LLM which skills are available.</li>
+<li><code>generate_skill_plan.py</code> local validation after LLM output.</li>
+<li><code>execute_skill_plan.py</code> validation before execution.</li>
+<li>Web UI validation and execution endpoints through the same scripts.</li>
+</ul>
+<p>They do not execute robot motion by themselves. Execution is implemented in Python methods named:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">skill_&lt;skill_id&gt;()</code></pre></div>
+<p>inside:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/task_executor/scripts/execute_skill_plan.py</code></pre></div>
+<p>For example:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">skill_move()
+skill_move_cartesian_path()
+skill_close_gripper()
+skill_attach_object()
+skill_verify_relation()</code></pre></div>
+<h2 id="skill-plan-format">Skill Plan Format<a class="anchor" href="#skill-plan-format" aria-label="Link to Skill Plan Format">#</a></h2>
+<p>A generated plan is a JSON object with consecutive numbered steps:</p>
+<div class="code-block"><span class="code-label">json</span><pre><code class="language-json">{
+  &quot;task_id&quot;: &quot;stack_blue_on_green&quot;,
+  &quot;user_command&quot;: &quot;把藍色方塊疊到綠色方塊上&quot;,
+  &quot;plan&quot;: [
+    {
+      &quot;step&quot;: 1,
+      &quot;skill&quot;: &quot;observe_scene&quot;,
+      &quot;args&quot;: {}
+    },
+    {
+      &quot;step&quot;: 2,
+      &quot;skill&quot;: &quot;move&quot;,
+      &quot;args&quot;: {
+        &quot;target_type&quot;: &quot;object&quot;,
+        &quot;object&quot;: &quot;blue_block&quot;,
+        &quot;z_offset&quot;: 0.16
+      }
+    }
+  ]
+}</code></pre></div>
+<p>Validation checks:</p>
+<ul>
+<li><code>plan</code> must be a list.</li>
+<li>Step numbers must start at 1 and be consecutive.</li>
+<li>Skill id must exist in <code>skill_library</code>.</li>
+<li>Required args must be present.</li>
+<li>Arg types and enum values must match the YAML schema.</li>
+<li>By default, only atomic skills are allowed during LLM planning.</li>
+</ul>
+<h2 id="executor-architecture">Executor Architecture<a class="anchor" href="#executor-architecture" aria-label="Link to Executor Architecture">#</a></h2>
+<p>Executor entry point:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 run task_executor execute_skill_plan.py /tmp/plan.json</code></pre></div>
+<p>Validation only:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 run task_executor execute_skill_plan.py /tmp/plan.json --validate-only</code></pre></div>
+<p>Execution flow:</p>
+<ol>
+<li>Load skill registry from <code>skill_library</code>.</li>
+<li>Validate plan schema.</li>
+<li>For each step, find <code>skill_&lt;skill_id&gt;()</code>.</li>
+<li>Execute the skill handler.</li>
+<li>Log each step for CLI and Web UI status tracking.</li>
+</ol>
+<p>Current executor interfaces include:</p>
+<ul>
+<li><code>/gazebo/get_entity_state</code> for object poses.</li>
+<li><code>/ur5_arm_controller/follow_joint_trajectory</code> for arm joint commands.</li>
+<li><code>/robotiq_gripper_controller/follow_joint_trajectory</code> for gripper commands.</li>
+<li><code>/move_action</code>, <code>/execute_trajectory</code>, <code>/compute_cartesian_path</code>, <code>/compute_ik</code> for MoveIt2 planning/execution.</li>
+<li><code>/sim_grasp_adapter/detach</code> and related attach/detach behavior for simulated grasping.</li>
+<li><code>/joint_states</code> and TF for current robot state.</li>
+</ul>
+<h2 id="web-ui-architecture">Web UI Architecture<a class="anchor" href="#web-ui-architecture" aria-label="Link to Web UI Architecture">#</a></h2>
+<p>Web UI entry point:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 run task_executor web_task_ui.py</code></pre></div>
+<p>Open:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">http://127.0.0.1:8080</code></pre></div>
+<p>The Web UI provides:</p>
+<ul>
+<li>Provider selection: OpenAI or Ollama.</li>
+<li>Model selection.</li>
+<li>Natural language task input.</li>
+<li>Local speech-to-text input.</li>
+<li>Generate plan.</li>
+<li>Validate plan.</li>
+<li>Execute plan.</li>
+<li>Skill cards showing step order and live status.</li>
+<li>Highlight for validation or execution failures.</li>
+<li>Fixed log panel.</li>
+</ul>
+<p>The UI calls local HTTP endpoints in <code>web_task_ui.py</code>, which shell out to the same planner and executor scripts. This keeps CLI and UI behavior aligned.</p>
+<p>Execution status is tracked from executor logs. When a step starts, the corresponding skill card becomes running. When the next step starts, the previous step is marked complete. If the process exits with an error, the current running step is marked failed.</p>
+<h2 id="world-state">World State<a class="anchor" href="#world-state" aria-label="Link to World State">#</a></h2>
+<p>Current world state support has two modes:</p>
+<ol>
+<li>Built-in symbolic default used by <code>generate_skill_plan.py</code>.</li>
+<li>Gazebo ground-truth export using:</li>
+</ol>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 run ur5_gazebo print_world_state.py &gt; /tmp/world_state.json</code></pre></div>
+<p>Planner can consume the exported world state:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 run task_executor generate_skill_plan.py \
+  &quot;把藍色方塊拿到左邊&quot; \
+  --world-state-file /tmp/world_state.json</code></pre></div>
+<p>The current object and region names are intentionally fixed so the LLM cannot invent arbitrary scene entities.</p>
+<h2 id="task-state-memory">Task State Memory<a class="anchor" href="#task-state-memory" aria-label="Link to Task State Memory">#</a></h2>
+<p>World state describes object poses, but the planner also needs task execution memory such as whether the gripper is currently open and whether an object is already attached. The executor writes this memory after each successful skill step to:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">/tmp/ur5_task_state.json</code></pre></div>
+<p><code>generate_skill_plan.py</code> reads the same file by default and inserts it into the prompt as <code>task_state</code>. This lets the next plan continue from the current manipulation state instead of always assuming an empty gripper.</p>
+<p>The memory file path can be overridden with:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">export UR5_TASK_STATE_FILE=/tmp/my_ur5_task_state.json
+ros2 run task_executor generate_skill_plan.py &quot;任務&quot; --task-state-file /tmp/my_ur5_task_state.json
+ros2 run task_executor execute_skill_plan.py plan.json --task-state-file /tmp/my_ur5_task_state.json</code></pre></div>
+<p>Current remembered fields include:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">gripper_state
+attached_object
+last_step
+last_plan_status
+tcp_pose
+last_observed_objects</code></pre></div>
+<p>Motion safety is enforced at both prompt and executor layers: planned TCP world-frame <code>z</code> targets must stay at or above <code>0.04 m</code>, and executor motion helpers reject runtime TCP targets below that height.</p>
+<p>Objects:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">red_block
+green_block
+blue_block
+green_ball</code></pre></div>
+<p>Regions:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">left_region
+center_region
+right_region
+front_region</code></pre></div>
+<h2 id="llm-providers">LLM Providers<a class="anchor" href="#llm-providers" aria-label="Link to LLM Providers">#</a></h2>
+<p>The planner can use either remote or local models:</p>
+<ul>
+<li>OpenAI API for higher-quality cloud planning.</li>
+<li>Gemini API for Google-hosted cloud planning.</li>
+<li>Ollama for offline local planning.</li>
+</ul>
+<p>OpenAI requires:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">export OPENAI_API_KEY=&quot;your API key&quot;</code></pre></div>
+<p>Gemini requires:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">export GEMINI_API_KEY=&quot;your API key&quot;</code></pre></div>
+<p>Key files are also supported: <code>OPENAI_API_KEY_FILE</code>, <code>GEMINI_API_KEY_FILE</code>, and <code>GOOGLE_API_KEY_FILE</code>.</p>
+<p>Ollama example:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ollama run gemma4:latest</code></pre></div>
+<p>Then:</p>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 run task_executor generate_skill_plan.py \
+  &quot;把藍色方塊疊到綠色方塊上&quot; \
+  --provider ollama \
+  --model gemma4:latest</code></pre></div>
+<h2 id="extension-guide">Extension Guide<a class="anchor" href="#extension-guide" aria-label="Link to Extension Guide">#</a></h2>
+<h3 id="add-a-new-skill">Add A New Skill<a class="anchor" href="#add-a-new-skill" aria-label="Link to Add A New Skill">#</a></h3>
+<ol>
+<li>Add a schema file:</li>
+</ol>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/skill_library/config/skills/&lt;skill_id&gt;.yaml</code></pre></div>
+<ol start="2">
+<li>Implement the executor handler:</li>
+</ol>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/task_executor/scripts/execute_skill_plan.py</code></pre></div>
+<p>Handler name:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">skill_&lt;skill_id&gt;()</code></pre></div>
+<ol start="3">
+<li>If the LLM should use it directly, add it to:</li>
+</ol>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/skill_library/config/planning/prompt_policy.yaml</code></pre></div>
+<ol start="4">
+<li>If it belongs to a common task, add or update a recipe in <code>prompt_policy.yaml</code>.</li>
+</ol>
+<ol start="5">
+<li>Rebuild:</li>
+</ol>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">colcon build --symlink-install --packages-select skill_library task_executor
+source install/setup.bash</code></pre></div>
+<ol start="6">
+<li>Test in stages:</li>
+</ol>
+<div class="code-block"><span class="code-label">bash</span><pre><code class="language-bash">ros2 run task_executor generate_skill_plan.py &quot;&lt;task&gt;&quot; --dry-run
+ros2 run task_executor generate_skill_plan.py &quot;&lt;task&gt;&quot; --provider ollama --model gemma4:latest --output /tmp/test_plan.json
+ros2 run task_executor execute_skill_plan.py /tmp/test_plan.json --validate-only
+ros2 run task_executor execute_skill_plan.py /tmp/test_plan.json</code></pre></div>
+<h3 id="adjust-prompt-behavior">Adjust Prompt Behavior<a class="anchor" href="#adjust-prompt-behavior" aria-label="Link to Adjust Prompt Behavior">#</a></h3>
+<p>For most prompt changes, edit only:</p>
+<div class="code-block"><span class="code-label">text</span><pre><code class="language-text">src/skill_library/config/planning/prompt_policy.yaml</code></pre></div>
+<p>Use this for:</p>
+<ul>
+<li>Changing default offsets or heights.</li>
+<li>Rewriting pick/place/stack recipes.</li>
+<li>Preventing the model from using certain skills.</li>
+<li>Adding examples or stricter rules.</li>
+</ul>
+<p>Avoid hardcoding new task-specific behavior directly into <code>generate_skill_plan.py</code> unless the behavior is truly part of planner logic rather than prompt policy.</p>
+<h2 id="current-design-boundaries">Current Design Boundaries<a class="anchor" href="#current-design-boundaries" aria-label="Link to Current Design Boundaries">#</a></h2>
+<p>Current MVP assumptions:</p>
+<ul>
+<li>Scene objects and named regions are fixed.</li>
+<li>Grasping is simulated with attach/detach helpers.</li>
+<li>LLM planning is symbolic and skill-level, not motion-level.</li>
+<li>Safety is enforced mostly through schema validation and atomic skill allow-list.</li>
+<li>Web UI execution status is inferred from executor logs.</li>
+</ul>
+<p>Likely future improvements:</p>
+<ul>
+<li>Replace fixed world state with perception or richer Gazebo state.</li>
+<li>Move more motion execution behind a dedicated skill server API.</li>
+<li>Add preconditions/effects to skill YAML files.</li>
+<li>Add richer validation for task semantics, not only argument schema.</li>
+<li>Store execution history and per-step result metadata.</li>
+<li>Add automated tests for planner output and executor validation.</li>
+</ul>
+    </main>
+  </div>
+</body>
+</html>

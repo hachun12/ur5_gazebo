@@ -1,0 +1,1025 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LLM-TAMP Internal Tech Sharing</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f5f7f9;
+      --paper: #ffffff;
+      --ink: #16202a;
+      --muted: #5c6673;
+      --line: #d9e0e7;
+      --accent: #0e6e66;
+      --accent-2: #285a9d;
+      --accent-soft: #e7f5f2;
+      --warn: #8a5a00;
+      --warn-soft: #fff4d8;
+      --code-bg: #111827;
+      --code-ink: #e5e7eb;
+      --shadow: 0 18px 52px rgba(22, 32, 42, 0.09);
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.66;
+    }
+
+    a { color: var(--accent); }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(220px, 290px) minmax(0, 1fr);
+      gap: 28px;
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 28px;
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 24px;
+      align-self: start;
+      max-height: calc(100vh - 48px);
+      overflow: auto;
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.9);
+      box-shadow: 0 10px 32px rgba(22, 32, 42, 0.06);
+    }
+
+    .sidebar-title {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0;
+      text-transform: uppercase;
+    }
+
+    .toc {
+      display: grid;
+      gap: 4px;
+    }
+
+    .toc a {
+      display: block;
+      padding: 7px 8px;
+      border-radius: 6px;
+      color: var(--muted);
+      font-size: 0.92rem;
+      line-height: 1.35;
+      text-decoration: none;
+    }
+
+    .toc a:hover {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .content {
+      min-width: 0;
+      padding: 44px 58px 64px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--paper);
+      box-shadow: var(--shadow);
+    }
+
+    .hero {
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .eyebrow {
+      margin: 0 0 8px;
+      color: var(--accent);
+      font-size: 0.84rem;
+      font-weight: 700;
+      letter-spacing: 0;
+      text-transform: uppercase;
+    }
+
+    h1, h2, h3 {
+      margin: 2.1em 0 0.65em;
+      line-height: 1.24;
+      letter-spacing: 0;
+    }
+
+    h1 {
+      margin-top: 0;
+      max-width: 980px;
+      font-size: clamp(2.1rem, 4.2vw, 3.6rem);
+    }
+
+    h2 {
+      padding-top: 10px;
+      font-size: 1.58rem;
+    }
+
+    h3 { font-size: 1.16rem; }
+
+    p { margin: 0 0 1rem; }
+
+    ul, ol {
+      margin: 0 0 1.15rem 1.25rem;
+      padding: 0;
+    }
+
+    li { margin: 0.36rem 0; }
+
+    strong { font-weight: 720; }
+
+    code {
+      padding: 0.13em 0.34em;
+      border-radius: 5px;
+      background: #edf2f7;
+      color: #223044;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 0.92em;
+    }
+
+    pre {
+      margin: 0;
+      padding: 18px;
+      overflow: auto;
+    }
+
+    pre code {
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+      color: var(--code-ink);
+      white-space: pre;
+    }
+
+    .code-block {
+      margin: 1rem 0 1.35rem;
+      border-radius: 8px;
+      background: var(--code-bg);
+      overflow: hidden;
+    }
+
+    .lead {
+      max-width: 980px;
+      color: #334155;
+      font-size: 1.08rem;
+    }
+
+    .meta-grid,
+    .card-grid,
+    .two-col,
+    .three-col {
+      display: grid;
+      gap: 14px;
+      margin: 1rem 0 1.35rem;
+    }
+
+    .meta-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .two-col {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .three-col,
+    .card-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .card {
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfcfd;
+    }
+
+    .card h3,
+    .card h4 {
+      margin: 0 0 0.45rem;
+      line-height: 1.3;
+    }
+
+    .card h4 {
+      color: var(--accent-2);
+      font-size: 0.98rem;
+    }
+
+    .card p,
+    .card ul,
+    .card ol {
+      margin-bottom: 0;
+    }
+
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 1rem 0 0;
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      min-height: 28px;
+      padding: 4px 9px;
+      border: 1px solid #b8d8d2;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.86rem;
+      font-weight: 650;
+    }
+
+    .callout {
+      margin: 1rem 0 1.35rem;
+      padding: 16px 18px;
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      background: var(--accent-soft);
+    }
+
+    .callout.warn {
+      border-left-color: var(--warn);
+      background: var(--warn-soft);
+    }
+
+    .diagram {
+      display: grid;
+      gap: 10px;
+      margin: 1rem 0 1.35rem;
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfcfd;
+    }
+
+    .flow-row {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      align-items: stretch;
+    }
+
+    .flow-node {
+      display: grid;
+      align-content: center;
+      min-height: 74px;
+      padding: 12px;
+      border: 1px solid #c9d6e4;
+      border-radius: 8px;
+      background: #ffffff;
+      text-align: center;
+    }
+
+    .flow-node strong {
+      display: block;
+      margin-bottom: 3px;
+      color: var(--accent-2);
+    }
+
+    .flow-node span {
+      color: var(--muted);
+      font-size: 0.88rem;
+      line-height: 1.35;
+    }
+
+    .arrow {
+      color: var(--muted);
+      text-align: center;
+      font-size: 0.92rem;
+    }
+
+    table {
+      width: 100%;
+      margin: 1rem 0 1.35rem;
+      border-collapse: collapse;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 0.94rem;
+    }
+
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+      text-align: left;
+    }
+
+    th {
+      background: #f0f4f8;
+      color: #233044;
+      font-weight: 720;
+    }
+
+    tr:last-child td { border-bottom: 0; }
+
+    .small {
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .section-note {
+      color: var(--muted);
+      margin-top: -0.3rem;
+    }
+
+    @media (max-width: 1060px) {
+      .layout { grid-template-columns: 1fr; padding: 18px; }
+      .sidebar { position: static; max-height: none; }
+      .content { padding: 32px 24px 48px; }
+      .meta-grid,
+      .two-col,
+      .three-col,
+      .card-grid,
+      .flow-row {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media print {
+      body { background: #fff; }
+      .layout { display: block; max-width: none; padding: 0; }
+      .sidebar { display: none; }
+      .content { border: 0; box-shadow: none; padding: 0; }
+      .card, .callout, .diagram, .code-block { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Table of contents">
+      <p class="sidebar-title">Contents</p>
+      <nav class="toc">
+        <a href="#summary">分享摘要</a>
+        <a href="#audience">適合聽眾</a>
+        <a href="#agenda">建議議程</a>
+        <a href="#problem">問題與目標</a>
+        <a href="#architecture">技術架構</a>
+        <a href="#planning">LLM 規劃思路</a>
+        <a href="#execution">執行與控制</a>
+        <a href="#web-ui">Web UI 與互動</a>
+        <a href="#runbook">執行方法</a>
+        <a href="#demo">Demo 腳本</a>
+        <a href="#outputs">目前產出</a>
+        <a href="#lessons">技術重點</a>
+        <a href="#limits">限制與風險</a>
+        <a href="#roadmap">後續方向</a>
+        <a href="#appendix">附錄</a>
+      </nav>
+    </aside>
+
+    <main class="content">
+      <section class="hero" id="summary">
+        <p class="eyebrow">Internal Technical Sharing</p>
+        <h1>LLM-TAMP：從自然語言到可驗證 Robot Skill Plan 的模擬操作系統</h1>
+        <p class="lead">
+          這份分享聚焦 LLM-TAMP 如何把自然語言任務、LLM planner、skill registry、validator、executor 與 robot backend 串成一條端到端流程。UR5、Robotiq 2F-85、Gazebo Classic 與 MoveIt2 是目前用來呈現概念的模擬載具，不是此專案的核心邊界；真正要展示的是「自然語言 → 可驗證 skill plan → 受控執行」這個架構。
+        </p>
+        <div class="tag-row">
+          <span class="tag">ROS 2 Humble</span>
+          <span class="tag">Gazebo Classic</span>
+          <span class="tag">MoveIt2</span>
+          <span class="tag">LLM Planner</span>
+          <span class="tag">Skill Executor</span>
+          <span class="tag">Web Task UI</span>
+        </div>
+      </section>
+
+      <section id="audience">
+        <h2>適合聽眾</h2>
+        <div class="meta-grid">
+          <div class="card">
+            <h4>機器人/自動化工程</h4>
+            <p>了解 ROS 2、MoveIt2、Gazebo 與末端夾爪整合時的設計取捨。</p>
+          </div>
+          <div class="card">
+            <h4>AI/LLM 應用</h4>
+            <p>了解如何把 LLM 限縮在 planner 角色，避免直接輸出低階控制命令。</p>
+          </div>
+          <div class="card">
+            <h4>產品/系統整合</h4>
+            <p>了解自然語言操作機器人的可行 MVP、限制、展示方式與未來落地條件。</p>
+          </div>
+          <div class="card">
+            <h4>研發管理</h4>
+            <p>看到里程碑、已完成產出、風險清單與下一階段可投資方向。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="agenda">
+        <h2>建議議程</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>時間</th>
+              <th>主題</th>
+              <th>重點</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>5 min</td>
+              <td>專案背景與目標</td>
+              <td>為什麼要做自然語言到 robot skill plan，而不是直接操作 ROS command。</td>
+            </tr>
+            <tr>
+              <td>10 min</td>
+              <td>系統架構</td>
+              <td>ROS packages、資料流、world state、skill registry、planner/executor 分層。</td>
+            </tr>
+            <tr>
+              <td>12 min</td>
+              <td>核心技術設計</td>
+              <td>Atomic skills、prompt policy、validator、seeded IK、Cartesian approach/retreat。</td>
+            </tr>
+            <tr>
+              <td>10 min</td>
+              <td>Demo</td>
+              <td>Web UI 產生 plan、validate、execute；或 CLI 生成堆疊任務。</td>
+            </tr>
+            <tr>
+              <td>8 min</td>
+              <td>產出、限制與下一步</td>
+              <td>目前可展示成果、MVP 邊界、實機化與 perception 擴充方向。</td>
+            </tr>
+            <tr>
+              <td>5 min</td>
+              <td>Q&A</td>
+              <td>討論公司內可能的應用、資料安全、本地 LLM 與部署條件。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="problem">
+        <h2>問題與目標</h2>
+        <p>
+          LLM-TAMP 的核心問題是：能不能讓使用者用自然語言提出桌面操作任務，例如「把藍色方塊疊到綠色方塊上」，再由系統自動轉成一組可驗證、可執行、可除錯的 robot skills？
+        </p>
+        <div class="two-col">
+          <div class="card">
+            <h3>不是要讓 LLM 直接控制機器人</h3>
+            <p>LLM 不應直接輸出 ROS topic、joint trajectory、MoveIt action request 或任意 Python 程式。這些輸出太難驗證，也太容易把語言模型的不確定性帶進低階控制。</p>
+          </div>
+          <div class="card">
+            <h3>目標是建立安全分層</h3>
+            <p>LLM 只負責任務規劃；validator 檢查 skill 名稱、順序與 schema；executor 才呼叫 ROS 2、Gazebo、MoveIt2 與 gripper adapter。</p>
+          </div>
+        </div>
+        <div class="callout">
+          <strong>一句話版本：</strong>這是一個把自然語言任務轉成受控 robot skill sequence 的 LLM-TAMP MVP，而不是聊天機器人直接開機械手臂。
+        </div>
+      </section>
+
+      <section id="architecture">
+        <h2>技術架構</h2>
+        <p class="section-note">整體設計採用 planner、validator、executor、robot backend 分層。</p>
+        <p>
+          目前 repository 以 UR5 模擬工作站承載 LLM-TAMP 概念驗證，因此 package 名稱仍包含 <code>ur5_*</code>。分享時可把這些 package 視為一組 reference backend：日後若換成其他機械手臂、夾爪或模擬器，核心的 skill registry、planner policy、validation 與 executor 分層仍可沿用。
+        </p>
+
+        <div class="diagram" aria-label="High level flow">
+          <div class="flow-row">
+            <div class="flow-node"><strong>User</strong><span>自然語言任務或語音輸入</span></div>
+            <div class="flow-node"><strong>Web UI / CLI</strong><span>輸入、編輯、驗證、執行</span></div>
+            <div class="flow-node"><strong>LLM Planner</strong><span>產生 JSON skill plan</span></div>
+            <div class="flow-node"><strong>Validator / Executor</strong><span>schema 檢查與逐步執行</span></div>
+            <div class="flow-node"><strong>ROS 2 Backend</strong><span>Gazebo、MoveIt2、controllers</span></div>
+          </div>
+          <div class="arrow">User → Web Task UI / CLI → generate_skill_plan.py → execute_skill_plan.py → ROS 2 / Gazebo / MoveIt2</div>
+        </div>
+
+        <h3>ROS Packages 分工</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Package</th>
+              <th>責任</th>
+              <th>重要檔案/入口</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>ur5_description</code></td>
+              <td>UR5、Robotiq 2F-85、mesh、URDF/xacro、ros2_control tags。</td>
+              <td><code>src/ur5_description/urdf/</code></td>
+            </tr>
+            <tr>
+              <td><code>ur5_gazebo</code></td>
+              <td>Gazebo world、controller config、simulation launch、world state 與 grasp adapter 工具。</td>
+              <td><code>sim.launch.py</code>、<code>full_bringup.launch.py</code></td>
+            </tr>
+            <tr>
+              <td><code>ur5_moveit_config</code></td>
+              <td>MoveIt2 SRDF、KDL、OMPL、controller mapping、RViz launch。</td>
+              <td><code>moveit_rviz.launch.py</code></td>
+            </tr>
+            <tr>
+              <td><code>skill_library</code></td>
+              <td>Skill YAML registry 與 prompt policy；定義 skill 存在與參數 schema，但不執行動作。</td>
+              <td><code>config/skills/*.yaml</code>、<code>prompt_policy.yaml</code></td>
+            </tr>
+            <tr>
+              <td><code>task_executor</code></td>
+              <td>Plan generation、validation、execution、Web Task UI。</td>
+              <td><code>generate_skill_plan.py</code>、<code>execute_skill_plan.py</code>、<code>web_task_ui.py</code></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>World State 與 Task State</h3>
+        <div class="two-col">
+          <div class="card">
+            <h4>World State</h4>
+            <p>描述桌面物件與區域。目前可使用 Gazebo ground truth，物件包含 <code>red_block</code>、<code>green_block</code>、<code>blue_block</code>、<code>green_ball</code>。</p>
+          </div>
+          <div class="card">
+            <h4>Task State Memory</h4>
+            <p>描述執行中的狀態，例如 gripper 是否開啟、是否已 attached object、上一個步驟與 TCP pose。預設寫入 <code>/tmp/ur5_task_state.json</code>。</p>
+          </div>
+        </div>
+        <p>
+          這個分離很重要：world state 是環境事實，task state 是操作記憶。Planner 需要同時知道「物件在哪裡」以及「目前手上是否已經拿了東西」。
+        </p>
+      </section>
+
+      <section id="planning">
+        <h2>LLM 規劃思路</h2>
+        <p>
+          Planner 的任務是把自然語言轉成 JSON skill plan。支援 OpenAI、Gemini 與 Ollama provider；OpenAI/Gemini 適合快速概念驗證，Ollama 則保留本地端與內網部署路線。
+        </p>
+
+        <h3>核心原則：Atomic Skills 優先</h3>
+        <p>
+          <code>pick</code>、<code>place</code>、<code>stack</code> 這類任務概念不直接作為 LLM 輸出的 skill id，而是由 prompt recipe 展開成 primitive sequence。這樣可以避免 skill library 隨任務種類快速膨脹，也讓每個步驟更容易驗證、除錯與插入 recovery。
+        </p>
+
+        <div class="card-grid">
+          <div class="card">
+            <h4>Skill Registry</h4>
+            <p>YAML 定義每個 skill 的 id、description、parameters、preconditions、effects、ROS interface 與 failure modes。</p>
+          </div>
+          <div class="card">
+            <h4>Prompt Policy</h4>
+            <p>定義 planner role、atomic allow-list、default parameters、pick/place/stack recipe 與安全規則。</p>
+          </div>
+          <div class="card">
+            <h4>Validator</h4>
+            <p>檢查 JSON 結構、step 連號、skill 是否存在、必填參數、型別與 enum，必要時觸發 repair。</p>
+          </div>
+        </div>
+
+        <h3>Skill YAML 如何扮演共同契約</h3>
+        <p>
+          Skill YAML 是 LLM-TAMP 裡最重要的 interface contract。它不是給 executor 直接「照文字執行」的腳本，而是描述一個 skill 對 planner、validator、executor 各自代表什麼：planner 看到可用能力與參數範圍，validator 依 schema 擋掉不合法輸出，executor 則把同一個 skill id 對應到實際的 <code>skill_&lt;skill_id&gt;()</code> handler。
+        </p>
+        <div class="two-col">
+          <div class="card">
+            <h4>對 Planner</h4>
+            <p>告訴 LLM 目前有哪些動作能力、每個能力可接受哪些參數、哪些 enum 不可亂編。</p>
+          </div>
+          <div class="card">
+            <h4>對 Executor</h4>
+            <p>提供執行前檢查依據，並把抽象 skill 和 ROS service/action/controller 實作分開。</p>
+          </div>
+        </div>
+        <p>以下用 <code>move.yaml</code> 當例子。這個 skill 表示把 <code>gripper_tcp</code> 移到 ready、object、region 或 pose 目標；它背後可以使用 seeded IK、MoveIt joint-space planning，或 ready joint trajectory。</p>
+        <div class="code-block">
+          <pre><code>skill_id: move
+description: Move gripper_tcp to a named target using seeded IK followed by MoveIt joint-space planning, or move the arm to the ready joint pose.
+category: motion
+parameters:
+  target_type:
+    type: string
+    required: true
+    enum: [ready, object, region, pose]
+  object:
+    type: string
+    required: false
+  region:
+    type: string
+    required: false
+    enum: [left_region, center_region, right_region, front_region]
+  pose:
+    type: object
+    required: false
+  z_offset:
+    type: number
+    required: false
+  tcp_z:
+    type: number
+    required: false
+preconditions:
+  - move_group_running_or_arm_controller_active
+effects:
+  - gripper_tcp_at_target_or_arm_at_ready_pose
+motion_requirements:
+  planner: seeded_ik_joint_goal_ompl_or_direct_joint_trajectory
+ros_interfaces:
+  services:
+    - /gazebo/get_entity_state
+    - /compute_ik
+  actions:
+    - /move_action
+    - /ur5_arm_controller/follow_joint_trajectory
+failure_modes:
+  - target_missing
+  - move_group_unavailable
+  - ik_failed
+  - planning_failed
+  - execution_failed
+recovery_policy: stop_and_report_failure</code></pre>
+        </div>
+        <p>
+          舉例來說，LLM 若輸出 <code>{"skill": "move", "args": {"target_type": "region", "region": "left_region", "tcp_z": 0.09}}</code>，validator 會確認 <code>move</code> 存在、<code>target_type</code> 是合法 enum、<code>region</code> 沒有編造新名稱、<code>tcp_z</code> 是 number。通過後，executor 才把它轉成具體的 ROS / MoveIt 呼叫。
+        </p>
+        <div class="callout">
+          <strong>分享重點：</strong>Skill YAML 讓 LLM-TAMP 的能力邊界可審查、可版本化、可測試；新增能力時，不是只改 prompt，而是同步新增 schema、executor handler 與 policy。
+        </div>
+
+        <h3>目前可用 Atomic Skills</h3>
+        <div class="code-block">
+          <pre><code>observe_scene()
+move(target_type=ready|object|region|pose, ...)
+move_cartesian_path(target_type=object|pose|relative, ...)
+open_gripper()
+close_gripper(position?)
+attach_object(object)
+detach_object()
+verify_relation(relation, object_a, object_b)</code></pre>
+        </div>
+
+        <h3>Plan JSON 範例</h3>
+        <div class="code-block">
+          <pre><code>{
+  "task_id": "stack_blue_on_green",
+  "user_command": "把藍色方塊疊到綠色方塊上",
+  "assistant_message": "我會夾取藍色方塊，移動到綠色方塊上方，用短距離 Cartesian 下探放置，最後驗證堆疊關係。",
+  "plan": [
+    {"step": 1, "skill": "observe_scene", "args": {}},
+    {"step": 2, "skill": "open_gripper", "args": {}},
+    {"step": 3, "skill": "move", "args": {"target_type": "object", "object": "blue_block", "z_offset": 0.16}},
+    {"step": 4, "skill": "move_cartesian_path", "args": {"target_type": "object", "object": "blue_block", "z_offset": 0.04}},
+    {"step": 5, "skill": "close_gripper", "args": {"position": 0.3}},
+    {"step": 6, "skill": "attach_object", "args": {"object": "blue_block"}},
+    {"step": 7, "skill": "move_cartesian_path", "args": {"target_type": "relative", "delta": {"x": 0, "y": 0, "z": 0.15}}},
+    {"step": 8, "skill": "move", "args": {"target_type": "object", "object": "green_block", "z_offset": 0.205}},
+    {"step": 9, "skill": "move_cartesian_path", "args": {"target_type": "object", "object": "green_block", "z_offset": 0.105}},
+    {"step": 10, "skill": "detach_object", "args": {}},
+    {"step": 11, "skill": "open_gripper", "args": {}},
+    {"step": 12, "skill": "verify_relation", "args": {"relation": "on", "object_a": "blue_block", "object_b": "green_block"}}
+  ]
+}</code></pre>
+        </div>
+
+        <h3>資訊查詢模式</h3>
+        <p>
+          使用者不一定每次都要機器人動作。例如「目前場景有哪些物件？」、「夾爪現在有抓東西嗎？」這類問題應回覆 <code>assistant_message</code>，並讓 <code>plan</code> 為空陣列，避免把問答誤判成動作。
+        </p>
+      </section>
+
+      <section id="execution">
+        <h2>執行與控制</h2>
+        <p>
+          Executor 的入口是 <code>execute_skill_plan.py</code>。它先載入 skill registry、驗證 plan schema，再依序尋找 <code>skill_&lt;skill_id&gt;()</code> handler 執行。Web UI 與 CLI 都走同一套 executor，所以驗證邏輯一致。
+        </p>
+
+        <h3>Motion Planning 策略</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Motion 類型</th>
+              <th>策略</th>
+              <th>理由</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>大範圍 transit</td>
+              <td>Seeded IK → 明確 joint goal → OMPL joint-space planning</td>
+              <td>避免 MoveIt pose goal sampler 抽到 wrist flip、elbow branch 或繞遠路，同時保留避障規劃能力。</td>
+            </tr>
+            <tr>
+              <td>接近物體 / 放置下探</td>
+              <td><code>/compute_cartesian_path</code> → <code>/execute_trajectory</code></td>
+              <td>短距離接觸段應保持 TCP 姿態並近似直線，不讓 OMPL 自由繞路。</td>
+            </tr>
+            <tr>
+              <td>抓取後抬升 / 退離</td>
+              <td>Relative Cartesian move</td>
+              <td>保持抓取姿態，語意上就是垂直抬升或短距離退離。</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>Gripper 與 Sim Grasp Adapter</h3>
+        <p>
+          Robotiq 2F-85 在 Gazebo Classic 中不依賴 URDF mimic joint 自動耦合，而是用六個 gripper joints 同步控制。抓取語意則透過 <code>sim_grasp_adapter.py</code> 在模擬中穩定 attach/detach 物件，讓 TAMP 流程先可重現。
+        </p>
+        <div class="callout warn">
+          <strong>分享時可強調：</strong>sim attach/detach 是 MVP 的模擬穩定化手段，不代表真實夾爪力學。實機部署時應改由 Robotiq driver 的位置、電流或 object detection 狀態產生 grasp state。
+        </div>
+
+        <h3>安全與驗證邊界</h3>
+        <ul>
+          <li>LLM 只能使用 skill registry 中存在的 primitive skills。</li>
+          <li>Skill plan step 必須從 1 開始連續遞增。</li>
+          <li>參數必須符合 YAML schema，例如物件名、region 名、enum 與型別。</li>
+          <li>TCP world-frame <code>z</code> 目標不得低於 <code>0.04 m</code>，prompt 與 executor 兩層都會限制。</li>
+          <li>執行前可用 <code>--validate-only</code> 做離線檢查。</li>
+        </ul>
+      </section>
+
+      <section id="web-ui">
+        <h2>Web UI 與互動</h2>
+        <p>
+          Web Task UI 讓非 ROS terminal 使用者也能操作完整 workflow。它不是另做一套規劃邏輯，而是透過 HTTP endpoint shell out 到相同的 planner 與 executor scripts，降低 CLI / UI 行為分歧。
+        </p>
+        <div class="three-col">
+          <div class="card">
+            <h4>Generate</h4>
+            <p>輸入自然語言，選 provider/model，產生 JSON plan。</p>
+          </div>
+          <div class="card">
+            <h4>Review / Edit</h4>
+            <p>檢視 plan JSON，也可在右側 skill block 編輯 skill 與 args。</p>
+          </div>
+          <div class="card">
+            <h4>Validate / Execute</h4>
+            <p>先 schema validation，再逐步執行，UI 依 executor logs 顯示 running / complete / failed。</p>
+          </div>
+        </div>
+        <p>
+          UI backend 使用 Python 標準庫 <code>http.server</code>，目前 endpoint 包含 <code>/api/world_state</code>、<code>/api/prompt</code>、<code>/api/generate_plan</code>、<code>/api/validate_plan</code>、<code>/api/execute_plan_async</code> 與 <code>/api/stt</code>。
+        </p>
+      </section>
+
+      <section id="runbook">
+        <h2>執行方法</h2>
+        <h3>建置</h3>
+        <div class="code-block">
+          <pre><code>cd ~/workspace/ur5_gazebo
+source /opt/ros/humble/setup.bash
+colcon build --symlink-install
+source install/setup.bash</code></pre>
+        </div>
+
+        <h3>啟動完整模擬環境</h3>
+        <div class="code-block">
+          <pre><code>source /opt/ros/humble/setup.bash
+source install/setup.bash
+ros2 launch ur5_gazebo full_bringup.launch.py</code></pre>
+        </div>
+        <p class="small">如果顯示環境不穩，可用 <code>gui:=false</code> 或 <code>software_rendering:=true</code>。</p>
+
+        <h3>啟動 Web UI</h3>
+        <div class="code-block">
+          <pre><code>cd ~/workspace/ur5_gazebo
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+source .env
+ros2 run task_executor web_task_ui.py</code></pre>
+        </div>
+        <p>瀏覽器開啟：</p>
+        <div class="code-block">
+          <pre><code>http://127.0.0.1:8080</code></pre>
+        </div>
+
+        <h3>CLI 產生與執行 Plan</h3>
+        <div class="code-block">
+          <pre><code>ros2 run task_executor generate_skill_plan.py \
+  "把藍色方塊疊到綠色方塊上" \
+  --provider openai \
+  --output /tmp/stack_blue_on_green.json
+
+ros2 run task_executor execute_skill_plan.py \
+  /tmp/stack_blue_on_green.json \
+  --validate-only
+
+ros2 run task_executor execute_skill_plan.py \
+  /tmp/stack_blue_on_green.json</code></pre>
+        </div>
+
+        <h3>使用 Gazebo Ground Truth World State</h3>
+        <div class="code-block">
+          <pre><code>ros2 run ur5_gazebo print_world_state.py > /tmp/world_state.json
+
+ros2 run task_executor generate_skill_plan.py \
+  "把藍色方塊拿到左邊" \
+  --world-state-file /tmp/world_state.json \
+  --output /tmp/blue_left.json</code></pre>
+        </div>
+      </section>
+
+      <section id="demo">
+        <h2>Demo 腳本</h2>
+        <p>建議 demo 以「先可視化，再規劃，再驗證，再執行」為節奏，避免觀眾只看到最後機械手臂動作，卻看不到中間安全分層。</p>
+
+        <h3>Demo A：Web UI 生成堆疊任務</h3>
+        <ol>
+          <li>啟動 Gazebo + MoveIt2 + Web UI。</li>
+          <li>在 UI 按 Refresh World，展示目前物件列表。</li>
+          <li>輸入「把藍色方塊疊到綠色方塊上」。</li>
+          <li>選擇 provider/model，按 Generate Plan。</li>
+          <li>展示 JSON plan：不是一個黑盒命令，而是 12 個可檢查 skill steps。</li>
+          <li>按 Validate，說明 schema 與 atomic skill allow-list。</li>
+          <li>按 Execute，觀察 skill card 狀態與 Gazebo/RViz 動作。</li>
+          <li>最後說明 verify_relation 與下一步可接 perception。</li>
+        </ol>
+
+        <h3>Demo B：CLI 乾跑 Prompt</h3>
+        <p>適合在分享 LLM prompt policy 時使用，讓大家看到模型拿到的是受控的 world state、task state、skill registry 與 recipe。</p>
+        <div class="code-block">
+          <pre><code>ros2 run task_executor generate_skill_plan.py \
+  "把藍色方塊疊到綠色方塊上" \
+  --dry-run</code></pre>
+        </div>
+
+        <h3>Demo C：本地/遠端 Ollama 路線</h3>
+        <p>若公司內部重視資料不出內網，可以補充 Ollama provider：LLM server 可跑在另一台 PC，ROS workstation 透過 <code>OLLAMA_URL</code> 呼叫。</p>
+        <div class="code-block">
+          <pre><code>export OLLAMA_URL="http://&lt;PC-A_IP&gt;:11434"
+
+ros2 run task_executor generate_skill_plan.py \
+  "把藍色方塊疊到綠色方塊上" \
+  --provider ollama \
+  --model qwen3.5:27b-q4_K_M</code></pre>
+        </div>
+      </section>
+
+      <section id="outputs">
+        <h2>目前產出</h2>
+        <div class="card-grid">
+          <div class="card">
+            <h4>可啟動模擬 workcell</h4>
+            <p>目前以 UR5 + Robotiq 2F-85 + tabletop objects 作為概念驗證載具，可由 Gazebo、MoveIt2、RViz2 驗證。</p>
+          </div>
+          <div class="card">
+            <h4>Skill Library</h4>
+            <p>已建立 atomic skill YAML schema，作為 planner 與 executor 的共同契約。</p>
+          </div>
+          <div class="card">
+            <h4>LLM Plan Generator</h4>
+            <p>支援 OpenAI、Gemini、Ollama，具備 dry-run、world-state input、validation、repair attempts。</p>
+          </div>
+          <div class="card">
+            <h4>Task Executor</h4>
+            <p>可 validation-only 或逐步執行，串接 Gazebo state、MoveIt2、controllers 與 attach/detach。</p>
+          </div>
+          <div class="card">
+            <h4>Web Task UI</h4>
+            <p>提供任務輸入、world refresh、prompt 檢視、plan editor、validate、execute、local STT endpoint。</p>
+          </div>
+          <div class="card">
+            <h4>技術文件</h4>
+            <p>已整理 bringup、Robotiq Gazebo notes、world state、MoveIt2、skill executor、LLM planner、Web UI 與 remote Ollama。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="lessons">
+        <h2>技術重點與可分享洞見</h2>
+        <h3>1. 先把錯誤來源拆開</h3>
+        <p>
+          專案先用 Gazebo ground truth，而不是一開始導入 camera perception。這讓我們能先驗證 skill execution pipeline；等 pick/place/stack 流程穩定後，再用同一份 world-state schema 換成 YOLO、D435i depth pose、AprilTag/ArUco 或其他 perception 來源。
+        </p>
+
+        <h3>2. Prompt 是 policy，不是散落在程式裡的魔法字串</h3>
+        <p>
+          <code>prompt_policy.yaml</code> 集中管理 planner role、atomic allow-list、default offsets、recipes 與安全規則。這讓調整 prompt 行為不需要硬改 <code>generate_skill_plan.py</code>，也更容易 code review。
+        </p>
+
+        <h3>3. LLM 產出的東西必須可驗證</h3>
+        <p>
+          JSON skill plan 是人可讀、機器可驗證、可版本化的中介表示。它比自然語言或直接 ROS command 更適合放在安全邊界上。
+        </p>
+
+        <h3>4. MoveIt pose goal 不等於穩定的機器人行為</h3>
+        <p>
+          同一個 TCP pose 可能有多組 IK 解。直接丟 pose target 給 MoveIt 可能抽到不自然的 wrist/elbow branch。因此目前 transit 採 seeded IK 先求接近目前姿態的 joint solution，再交給 OMPL 做 joint-space planning。
+        </p>
+
+        <h3>5. 模擬穩定性和真實物理不是同一件事</h3>
+        <p>
+          Gazebo Classic 中 Robotiq mimic joint 與純摩擦抓取都可能讓 demo 不穩。MVP 用六關節同步控制與 sim grasp adapter 先穩定語意流程；這是工程上把問題切小的選擇，不是最終實機控制方案。
+        </p>
+      </section>
+
+      <section id="limits">
+        <h2>目前限制與風險</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>類別</th>
+              <th>目前狀態</th>
+              <th>分享時建議說法</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Perception</td>
+              <td>目前以 Gazebo ground truth 為主，尚未接 D435i/YOLO。</td>
+              <td>這是為了隔離錯誤來源，下一階段可替換 world-state provider。</td>
+            </tr>
+            <tr>
+              <td>Grasp realism</td>
+              <td>使用 sim attach/detach 穩定抓取語意。</td>
+              <td>適合 TAMP MVP，不等於實機 grasp detection。</td>
+            </tr>
+            <tr>
+              <td>Safety</td>
+              <td>已有 schema、atomic allow-list、minimum TCP z；尚未有實機 E-stop gate、速度限制與 workspace policy。</td>
+              <td>目前定位在 simulation MVP，實機化前必須補上硬體安全層。</td>
+            </tr>
+            <tr>
+              <td>LLM reliability</td>
+              <td>有 validation 與 repair，但仍需更多測試集與 regression。</td>
+              <td>LLM 不是信任邊界，validator/executor 才是。</td>
+            </tr>
+            <tr>
+              <td>UI execution gate</td>
+              <td>UI 可以直接 execute plan。</td>
+              <td>實機部署前要加入確認 gate、plan diff、權限與執行紀錄。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="roadmap">
+        <h2>後續方向</h2>
+        <div class="three-col">
+          <div class="card">
+            <h4>短期：測試與穩定化</h4>
+            <ul>
+              <li>建立 planner output regression set。</li>
+              <li>補 executor validation 單元測試。</li>
+              <li>保存每次 execution history 與 per-step result。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>中期：Perception 與 World Model</h4>
+            <ul>
+              <li>接入 D435i / YOLO / pose estimation。</li>
+              <li>維持同一份 world-state schema。</li>
+              <li>加入 object tracking 與 uncertainty。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>中長期：實機與安全</h4>
+            <ul>
+              <li>把 gripper adapter 換成真實 Robotiq driver。</li>
+              <li>加入 workspace、速度、力/電流與 E-stop gate。</li>
+              <li>讓 executor 支援 recovery 與 human approval。</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3>可延伸的內部討論題</h3>
+        <ul>
+          <li>哪些公司內任務適合用「自然語言 → skill plan → executor」架構，而不是傳統 UI 按鈕？</li>
+          <li>LLM provider 應該雲端優先、內網 Ollama 優先，還是混合模式？</li>
+          <li>Skill YAML 是否可以成為跨專案的 robot capability contract？</li>
+          <li>如何把 validation 擴充到 task semantics，例如「不能把球疊在方塊上」或「目標區域已被佔用」？</li>
+          <li>未來是否要引入 behavior tree，把 atomic skills 組成可復原的 subtask macro？</li>
+        </ul>
+      </section>
+
+      <section id="appendix">
+        <h2>附錄：可放進投影片的重點句</h2>
+        <ul>
+          <li>LLM planner 負責產生「可驗證計畫」，不是直接控制機器人。</li>
+          <li>Skill YAML 是 planner 和 executor 的共同契約。</li>
+          <li>Pick/place/stack 是 prompt recipe，不是無限新增的 composite skill。</li>
+          <li>Gazebo ground truth 是為了先驗證 pipeline，未來 perception 只要輸出同一份 world-state schema。</li>
+          <li>MoveIt transit 用 seeded IK + joint-space OMPL；接觸前後短距離用 Cartesian path。</li>
+          <li>目前成果適合 simulation MVP、技術驗證與內部 demo；實機化前要補 perception、grasp state、安全 gate 與 execution audit。</li>
+        </ul>
+
+        <h3>相關文件</h3>
+        <ul>
+          <li><code>docs/system_architecture.md</code>：完整系統架構。</li>
+          <li><code>docs/m2_robotiq_2f85_gazebo_notes.md</code>：Robotiq 2F-85 Gazebo 整合經驗。</li>
+          <li><code>docs/m3_tabletop_objects_world_state.md</code>：桌面物件與 world-state schema。</li>
+          <li><code>docs/m5_motion_planning_notes.md</code>：MoveIt motion planning 問題與解法。</li>
+          <li><code>docs/m6_local_llm_planner.md</code>：LLM planner、provider 與 validation/repair。</li>
+          <li><code>docs/m7_web_ui_mvp.md</code>：Web Task UI 功能與 backend endpoints。</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
